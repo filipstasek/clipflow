@@ -4,6 +4,7 @@
   import { call } from "../lib/api";
   import { bytes } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
+  import ProgressRow from "../lib/components/ProgressRow.svelte";
   import type { ModelStatus } from "../lib/types";
 
   let models = $state<ModelStatus[]>([]);
@@ -73,10 +74,7 @@
             <td class="muted">{m.license}</td>
             <td style="width:210px;text-align:right">
               {#if task && (task.state === "running" || task.state === "queued")}
-                <div class="col" style="gap:4px">
-                  <div class="progress"><div style="width:{task.progress * 100}%"></div></div>
-                  <div class="row small muted"><span class="grow">{task.message}</span><button class="btn sm ghost" onclick={() => call("cancel_task", { id: task.id })}>Cancel</button></div>
-                </div>
+                <ProgressRow {task} compact />
               {:else if m.installed}
                 <div class="row" style="justify-content:flex-end"><span class="badge ok"><Icon name="check" size={12} />Installed</span><button class="btn sm icon ghost" title="Delete" onclick={() => remove(m)}><Icon name="trash" size={13} /></button></div>
               {:else}

@@ -48,6 +48,24 @@ pub fn run_probe(program: &str, args: &[&str], timeout: Duration) -> Option<Stri
     }
 }
 
+/// File name of a path as a String ("" if none).
+pub fn file_name(p: &std::path::Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// File name without extension.
+pub fn file_stem(p: &std::path::Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Write a text file, creating its folder first.
+pub fn write_text(path: &std::path::Path, body: &str) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(path, body)
+}
+
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

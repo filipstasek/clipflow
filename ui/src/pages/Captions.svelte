@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app, errText } from "../lib/store.svelte";
-  import { call, pickSave } from "../lib/api";
+  import { call, exportOutput, SENT_TO_RESOLVE } from "../lib/api";
   import { captions as s, transcribe } from "../lib/session.svelte";
-  import { clock, fileName } from "../lib/format";
+  import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import Slider from "../lib/components/Slider.svelte";
   import CaptionPreview from "../lib/components/CaptionPreview.svelte";
@@ -71,14 +71,9 @@
 
   async function exportAs(format: "srt" | "ass" | "fcpxml", toResolve = false) {
     if (!s.style || !s.captions.length) return;
-    const base = transcribe.path ? fileName(transcribe.path).replace(/\.[^.]+$/, "") : "captions";
-    let output: string | null;
-    if (toResolve) {
-      output = await call<string>("bridge_output_path", { name: `${base} captions`, ext: "fcpxml" });
-    } else {
-      const label = { srt: "Subtitles (SRT)", ass: "Styled subtitles (ASS)", fcpxml: "DaVinci Resolve titles (FCPXML)" }[format];
-      output = await pickSave(`${base}.${format}`, format, label);
-    }
+    const base = transcribe.path ? fileStem(transcribe.path) : "captions";
+    const label = { srt: "Subtitles (SRT)", ass: "Styled subtitles (ASS)", fcpxml: "DaVinci Resolve titles (FCPXML)" }[format];
+    const output = await exportOutput({ toResolve, name: toResolve ? `${base} captions` : base, ext: format, label });
     if (!output) return;
     try {
       const req = { captions: $state.snapshot(s.captions), style: $state.snapshot(s.style), output };
@@ -86,7 +81,7 @@
       if (toResolve) {
         // An .srt next to it is imported too, for an editable subtitle track.
         await call("export_captions", { req: { ...req, format: "srt", output: output.replace(/\.fcpxml$/, ".srt") } });
-        app.notify("Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result", "ok");
+        app.notify(SENT_TO_RESOLVE, "ok");
       } else {
         app.notify(`Saved ${fileName(output)}`, "ok");
       }

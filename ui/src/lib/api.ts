@@ -38,6 +38,19 @@ export async function pickSave(defaultPath: string, ext: string, label: string):
   return save({ defaultPath, filters: [{ name: label, extensions: [ext] }] });
 }
 
+export const TARGETS = {
+  premiere_pro: { ext: "xml", label: "Premiere Pro XML", app: "Premiere Pro" },
+  davinci_resolve: { ext: "fcpxml", label: "DaVinci Resolve FCPXML", app: "DaVinci Resolve" },
+} as const;
+
+export const SENT_TO_RESOLVE = "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result";
+
+/** Output path for an export: a save dialog, or the Resolve bridge outbox. */
+export async function exportOutput(opts: { toResolve: boolean; name: string; ext: string; label: string }): Promise<string | null> {
+  if (opts.toResolve) return call<string>("bridge_output_path", { name: opts.name, ext: opts.ext });
+  return pickSave(`${opts.name}.${opts.ext}`, opts.ext, opts.label);
+}
+
 export async function pickFolder(title: string): Promise<string | null> {
   if (!isTauri) return "/home/demo/folder";
   const r = await open({ title, directory: true });

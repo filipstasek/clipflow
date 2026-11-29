@@ -1,8 +1,8 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, pickSave } from "../lib/api";
+  import { call, exportOutput, SENT_TO_RESOLVE, TARGETS } from "../lib/api";
   import { silence as s } from "../lib/session.svelte";
-  import { clock, fileName } from "../lib/format";
+  import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import FilePick from "../lib/components/FilePick.svelte";
   import Waveform from "../lib/components/Waveform.svelte";
@@ -64,16 +64,13 @@
 
   async function exportTo(target: ExportTarget, toResolve = false) {
     if (!s.result || !s.path) return;
-    const ext = target === "premiere_pro" ? "xml" : "fcpxml";
-    const base = fileName(s.path).replace(/\.[^.]+$/, "");
-    const output = toResolve
-      ? await call<string>("bridge_output_path", { name: `${base} cuts`, ext })
-      : await pickSave(`${base}_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
+    const t = TARGETS[target];
+    const output = await exportOutput({ toResolve, name: `${fileStem(s.path)} cuts`, ext: t.ext, label: t.label });
     if (!output) return;
     exporting = target;
     try {
       await call("export_silence", { req: { media: s.path, duration_s: s.result.duration_s, cuts: $state.snapshot(s.result.proposals), target, output } });
-      app.notify(toResolve ? "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result" : `Exported ${fileName(output)} — import it in ${target === "premiere_pro" ? "Premiere Pro" : "DaVinci Resolve"}`, "ok");
+      app.notify(toResolve ? SENT_TO_RESOLVE : `Exported ${fileName(output)} — import it in ${t.app}`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     } finally {

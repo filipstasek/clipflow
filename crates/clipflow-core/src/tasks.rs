@@ -38,14 +38,6 @@ pub enum TaskKind {
     Export,
 }
 
-impl TaskKind {
-    /// Uses an AI model (counts against the inference limit). The benchmark
-    /// loads its own model, so it is serialized with real inference too.
-    pub fn is_inference(self) -> bool {
-        matches!(self, TaskKind::Transcription | TaskKind::Diarization | TaskKind::Benchmark)
-    }
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
@@ -87,6 +79,8 @@ pub struct TaskSpec {
     pub kind: TaskKind,
     pub title: String,
     pub max_retries: u32,
+    /// Loads an AI model: such tasks run one at a time (`max_inference`).
+    pub uses_model: bool,
     pub job: Job,
 }
 
@@ -96,7 +90,13 @@ impl TaskSpec {
         title: impl Into<String>,
         job: impl FnMut(&TaskContext) -> Result<serde_json::Value> + Send + 'static,
     ) -> Self {
-        Self { kind, title: title.into(), max_retries: 0, job: Box::new(job) }
+        Self { kind, title: title.into(), max_retries: 0, uses_model: false, job: Box::new(job) }
+    }
+
+    /// Declare that the job loads an AI model.
+    pub fn uses_model(mut self, yes: bool) -> Self {
+        self.uses_model = yes;
+        self
     }
 
     pub fn retries(mut self, n: u32) -> Self {
@@ -171,6 +171,7 @@ impl TaskContext {
 
 struct Entry {
     info: TaskInfo,
+    uses_model: bool,
     cancel: Arc<AtomicBool>,
     job: Option<Job>,
     started: Option<Instant>,
@@ -275,6 +276,7 @@ impl TaskQueue {
             };
             st.entries.push_back(Entry {
                 info: info.clone(),
+                uses_model: spec.uses_model,
                 cancel: Arc::new(AtomicBool::new(false)),
                 job: Some(spec.job),
                 started: None,
@@ -312,13 +314,6 @@ impl TaskQueue {
         }
         self.inner.cv.notify_all();
         true
-    }
-
-    pub fn cancel_all(&self) {
-        let ids: Vec<TaskId> = self.list().iter().filter(|t| !t.state.is_terminal()).map(|t| t.id).collect();
-        for id in ids {
-            self.cancel(id);
-        }
     }
 
     pub fn get(&self, id: TaskId) -> Option<TaskInfo> {
@@ -374,13 +369,19 @@ fn prune_history(st: &mut QueueState) {
 fn dispatcher(inner: Arc<Inner>) {
     loop {
         let limits = *inner.limits.lock();
-        let pressure = inner.pressure.lock().as_ref().map(|f| f()).unwrap_or(MemoryPressure::Normal);
+        // Sample memory pressure only when something is waiting to start.
+        let waiting = inner.state.lock().entries.iter().any(|e| e.info.state == TaskState::Queued);
+        let pressure = if waiting {
+            inner.pressure.lock().as_ref().map(|f| f()).unwrap_or(MemoryPressure::Normal)
+        } else {
+            MemoryPressure::Normal
+        };
 
         let mut st = inner.state.lock();
         if st.shutdown {
             return;
         }
-        let mut allowed = adaptive_from_limits(limits.max_concurrent, pressure);
+        let mut allowed = adaptive_concurrency(limits.max_concurrent, pressure);
         // Never deadlock: with nothing running, always allow one task.
         if allowed == 0 && st.running == 0 {
             allowed = 1;
@@ -392,7 +393,7 @@ fn dispatcher(inner: Arc<Inner>) {
             let pos = st.entries.iter().position(|e| {
                 e.info.state == TaskState::Queued
                     && e.job.is_some()
-                    && (!e.info.kind.is_inference() || running_inference < limits.max_inference)
+                    && (!e.uses_model || running_inference < limits.max_inference)
             });
             if let Some(pos) = pos {
                 let e = &mut st.entries[pos];
@@ -412,7 +413,7 @@ fn dispatcher(inner: Arc<Inner>) {
                     inner: inner.clone(),
                     last_emit: Mutex::new(Instant::now() - Duration::from_secs(1)),
                 };
-                let is_inf = e.info.kind.is_inference();
+                let is_inf = e.uses_model;
                 let info = e.info.clone();
                 st.running += 1;
                 if is_inf {
@@ -441,10 +442,6 @@ fn dispatcher(inner: Arc<Inner>) {
             }
         }
     }
-}
-
-fn adaptive_from_limits(max: usize, pressure: MemoryPressure) -> usize {
-    adaptive_concurrency(max, pressure)
 }
 
 fn run_job(inner: Arc<Inner>, mut job: Job, ctx: TaskContext, is_inf: bool, prio: ProcessingPriority) {
@@ -547,7 +544,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(30));
                     a.fetch_sub(1, Ordering::SeqCst);
                     Ok(serde_json::Value::Null)
-                }))
+                }).uses_model(true))
             })
             .collect();
         for id in ids {

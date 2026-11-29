@@ -72,19 +72,15 @@ fn real_main() -> Result<(), String> {
         eprintln!("  · {r}");
     }
 
-    let report = benchmark::run(&cfg, &params, Some(hw), &Arc::new(AtomicBool::new(false)), |stage, f| {
+    let host = clipflow_core::transcription::ModelHost::new(clipflow_core::transcription::default_factory());
+    let report = benchmark::run(&cfg, &params, Some(hw), &host, &Arc::new(AtomicBool::new(false)), |stage, f| {
         eprintln!("[{:>3.0}%] {stage}", f * 100.0);
     })
     .map_err(|e| e.to_string())?;
 
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let stem = format!("{}-{:?}-{}", cfg.label, profile, report.created_unix).to_lowercase();
-    let json = out.join(format!("{stem}.json"));
-    let md = out.join(format!("{stem}.md"));
-    std::fs::write(&json, serde_json::to_vec_pretty(&report).unwrap()).map_err(|e| e.to_string())?;
+    let json = benchmark::save(&report, &out).map_err(|e| e.to_string())?;
     let text = benchmark::to_markdown(&report);
-    std::fs::write(&md, &text).map_err(|e| e.to_string())?;
     println!("{text}");
-    eprintln!("Saved {} and {}", json.display(), md.display());
+    eprintln!("Saved {} (+ .md)", json.display());
     Ok(())
 }

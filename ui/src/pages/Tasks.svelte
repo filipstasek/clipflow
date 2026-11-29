@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/store.svelte";
   import { call } from "../lib/api";
-  import { title } from "../lib/format";
+  import { duration, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import type { TaskInfo } from "../lib/types";
 
@@ -18,7 +18,7 @@
 
   function elapsed(t: TaskInfo) {
     const ms = t.elapsed_ms ?? (t.started_at ? Date.now() - t.started_at * 1000 : 0);
-    return ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+    return ms < 1000 ? `${ms} ms` : duration(ms / 1000);
   }
 </script>
 

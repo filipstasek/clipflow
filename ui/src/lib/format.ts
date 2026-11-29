@@ -30,12 +30,12 @@ export function duration(s: number): string {
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-export function pct(f: number): string {
-  return `${Math.round(f * 100)}%`;
-}
-
 export function fileName(p: string): string {
   return p.split(/[\\/]/).pop() ?? p;
+}
+
+export function fileStem(p: string): string {
+  return fileName(p).replace(/\.[^.]+$/, "");
 }
 
 export function title(s: string): string {

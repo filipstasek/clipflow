@@ -27,6 +27,7 @@ use crate::chunking::{self, Chunk, ChunkPlan};
 use crate::hardware::InferenceBackend;
 use crate::media::SampleSource;
 use crate::silence::ActivityEnvelope;
+use crate::util::file_name;
 use crate::{CoreError, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -237,9 +238,6 @@ impl ModelHost {
     }
 }
 
-fn file_name(p: &Path) -> String {
-    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-}
 
 // ---------------------------------------------------------------- journal
 

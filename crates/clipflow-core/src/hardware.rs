@@ -318,14 +318,19 @@ fn cpu_features() -> Vec<String> {
 // ---------------------------------------------------------------- GPU probes
 
 fn detect_gpus() -> Vec<GpuInfo> {
-    let mut gpus = probe_nvidia_smi();
-    let others = if cfg!(target_os = "windows") {
-        probe_windows_cim()
-    } else if cfg!(target_os = "macos") {
-        probe_macos()
-    } else {
-        probe_linux()
-    };
+    // The driver probe and the OS probe are independent and can each take
+    // seconds on a cold system, so run them side by side.
+    let (mut gpus, others) = std::thread::scope(|s| {
+        let nv = s.spawn(probe_nvidia_smi);
+        let others = if cfg!(target_os = "windows") {
+            probe_windows_cim()
+        } else if cfg!(target_os = "macos") {
+            probe_macos()
+        } else {
+            probe_linux()
+        };
+        (nv.join().unwrap_or_default(), others)
+    });
     // nvidia-smi is authoritative for NVIDIA cards (accurate VRAM); add the rest.
     for g in others {
         let dup = gpus.iter().any(|e| {

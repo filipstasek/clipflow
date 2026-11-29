@@ -3,7 +3,7 @@
   import { app, errText } from "../lib/store.svelte";
   import { call, pickSave } from "../lib/api";
   import { transcribe as s } from "../lib/session.svelte";
-  import { clock, fileName } from "../lib/format";
+  import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import FilePick from "../lib/components/FilePick.svelte";
   import ProgressRow from "../lib/components/ProgressRow.svelte";
@@ -42,7 +42,7 @@
 
   async function exportSrt() {
     if (!s.transcript || !s.path) return;
-    const out = await pickSave(fileName(s.path).replace(/\.[^.]+$/, "") + ".srt", "srt", "Subtitles");
+    const out = await pickSave(fileStem(s.path) + ".srt", "srt", "Subtitles");
     if (!out) return;
     await call("export_srt", { segments: $state.snapshot(s.transcript.segments), output: out });
     app.notify(`Saved ${fileName(out)}`, "ok");

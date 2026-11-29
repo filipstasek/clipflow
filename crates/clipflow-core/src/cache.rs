@@ -22,10 +22,6 @@ impl BoundedCache {
         &self.dir
     }
 
-    pub fn set_budget(&mut self, b: u64) {
-        self.budget_bytes = b;
-    }
-
     /// Stable key for a media file: path + size + mtime. Changes when the file does.
     pub fn media_key(path: &Path) -> String {
         let md = std::fs::metadata(path).ok();
@@ -48,18 +44,34 @@ impl BoundedCache {
         Ok(self.dir.join(format!("{key}.{suffix}")))
     }
 
+    /// Path for an entry in a sub-folder (e.g. proxies). Sub-folders share
+    /// the same budget, eviction and clearing.
+    pub fn path_in(&self, sub: &str, key: &str, suffix: &str) -> Result<PathBuf> {
+        let d = self.dir.join(sub);
+        std::fs::create_dir_all(&d)?;
+        Ok(d.join(format!("{key}.{suffix}")))
+    }
+
     pub fn total_size(&self) -> u64 {
         self.entries().iter().map(|e| e.1).sum()
     }
 
+    /// All files, including those in sub-folders.
     fn entries(&self) -> Vec<(PathBuf, u64, SystemTime)> {
-        let Ok(rd) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        rd.flatten()
-            .filter_map(|e| {
-                let md = e.metadata().ok()?;
-                md.is_file().then(|| (e.path(), md.len(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
-            })
-            .collect()
+        let mut out = Vec::new();
+        let mut dirs = vec![self.dir.clone()];
+        while let Some(d) = dirs.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let Ok(md) = e.metadata() else { continue };
+                if md.is_dir() {
+                    dirs.push(e.path());
+                } else if md.is_file() {
+                    out.push((e.path(), md.len(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+                }
+            }
+        }
+        out
     }
 
     /// Evict least-recently-modified files until within budget. Returns bytes freed.
@@ -107,5 +119,9 @@ mod tests {
         c.enforce();
         assert!(c.total_size() <= 2500);
         assert!(c.path("k3", "bin").unwrap().exists(), "newest kept");
+        // Sub-folders count towards the same budget.
+        std::fs::write(c.path_in("proxies", "p", "mp4").unwrap(), vec![0u8; 2000]).unwrap();
+        c.enforce();
+        assert!(c.total_size() <= 2500);
     }
 }

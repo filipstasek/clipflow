@@ -32,6 +32,6 @@ pub mod sync;
 pub mod tasks;
 pub mod timecode;
 pub mod transcription;
-pub(crate) mod util;
+pub mod util;
 
 pub use error::{CoreError, Result};

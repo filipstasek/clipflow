@@ -13,7 +13,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
-use crate::timecode::FrameRate;
+use crate::export::esc;
+use crate::timecode::{srt_time, FrameRate};
 use crate::transcription::{Segment, Word};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -266,14 +267,20 @@ fn collect_words(segments: &[Segment]) -> Vec<(Word, Option<String>)> {
 /// A unit is one word, or a one-letter word glued to the next word.
 struct Unit {
     words: Vec<(Word, Option<String>)>,
+    /// Character count of `text()`, computed once.
+    len: usize,
 }
 
 impl Unit {
+    fn new(words: Vec<(Word, Option<String>)>) -> Self {
+        let len = words.iter().map(|w| w.0.text.chars().count()).sum::<usize>() + words.len().saturating_sub(1);
+        Self { words, len }
+    }
     fn text(&self) -> String {
         self.words.iter().map(|w| w.0.text.as_str()).collect::<Vec<_>>().join(" ")
     }
     fn len(&self) -> usize {
-        self.text().chars().count()
+        self.len
     }
     fn start(&self) -> f64 {
         self.words[0].0.start_s
@@ -293,11 +300,11 @@ fn units(words: Vec<(Word, Option<String>)>, keep_short: bool) -> Vec<Unit> {
         let short = keep_short && ONE_LETTER.contains(&w.0.text.as_str());
         pending.push(w);
         if !short {
-            out.push(Unit { words: std::mem::take(&mut pending) });
+            out.push(Unit::new(std::mem::take(&mut pending)));
         }
     }
     if !pending.is_empty() {
-        out.push(Unit { words: pending });
+        out.push(Unit::new(pending));
     }
     out
 }
@@ -418,15 +425,25 @@ fn shape(s: &str, style: &CaptionStyle) -> String {
 // ---------------------------------------------------------------- SRT
 
 pub fn to_srt(caps: &[Caption], style: &CaptionStyle) -> String {
-    fn ts(t: f64) -> String {
-        let ms = (t.max(0.0) * 1000.0).round() as u64;
-        format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
-    }
     let mut o = String::new();
     for (i, c) in caps.iter().enumerate() {
-        let _ = write!(o, "{}\n{} --> {}\n{}\n\n", i + 1, ts(c.start_s), ts(c.end_s), shape(&c.text(), style));
+        let _ = write!(o, "{}\n{} --> {}\n{}\n\n", i + 1, srt_time(c.start_s), srt_time(c.end_s), shape(&c.text(), style));
     }
     o
+}
+
+/// Display events for a caption: the whole caption once, or — with a
+/// highlight colour — one event per word with that word active.
+fn caption_events(c: &Caption, highlight: bool) -> Vec<(f64, f64, Option<usize>)> {
+    if !highlight || c.words.is_empty() {
+        return vec![(c.start_s, c.end_s, None)];
+    }
+    (0..c.words.len())
+        .map(|i| {
+            let s = if i == 0 { c.start_s } else { c.words[i].start_s };
+            (s, c.words.get(i + 1).map_or(c.end_s, |n| n.start_s), Some(i))
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------- ASS
@@ -493,28 +510,16 @@ Style: Default,{},{},{},{},{},{},{},0,0,0,100,100,0,0,{},{:.1},{:.1},{},{},{},{}
         lines.join("\\N")
     };
     for c in caps {
-        if style.highlight_color.is_some() && !c.words.is_empty() {
-            // One event per word: the whole caption, current word highlighted.
-            for i in 0..c.words.len() {
-                let s = if i == 0 { c.start_s } else { c.words[i].start_s };
-                let e = c.words.get(i + 1).map(|n| n.start_s).unwrap_or(c.end_s);
-                if e - s <= 0.0 {
-                    continue;
-                }
-                let _ = writeln!(o, "Dialogue: 0,{},{},Default,,0,0,0,,{}", ass_time(s), ass_time(e), line_text(c, Some(i)));
+        for (s, e, active) in caption_events(c, style.highlight_color.is_some()) {
+            if e > s {
+                let _ = writeln!(o, "Dialogue: 0,{},{},Default,,0,0,0,,{}", ass_time(s), ass_time(e), line_text(c, active));
             }
-        } else {
-            let _ = writeln!(o, "Dialogue: 0,{},{},Default,,0,0,0,,{}", ass_time(c.start_s), ass_time(c.end_s), line_text(c, None));
         }
     }
     o
 }
 
 // ---------------------------------------------------------------- FCPXML titles (Resolve)
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
 
 /// Captions as editable title clips on their own timeline (import into
 /// DaVinci Resolve, then copy the title track onto your edit).
@@ -566,14 +571,8 @@ pub fn to_fcpxml_titles(caps: &[Caption], style: &CaptionStyle, rate: FrameRate,
         o.push_str("</title>\n");
     };
     for c in caps {
-        if style.highlight_color.is_some() && !c.words.is_empty() {
-            for i in 0..c.words.len() {
-                let s = if i == 0 { c.start_s } else { c.words[i].start_s };
-                let e = c.words.get(i + 1).map(|n| n.start_s).unwrap_or(c.end_s);
-                title(&mut o, s, e, c, Some(i));
-            }
-        } else {
-            title(&mut o, c.start_s, c.end_s, c, None);
+        for (s, e, active) in caption_events(c, style.highlight_color.is_some()) {
+            title(&mut o, s, e, c, active);
         }
     }
     o.push_str("</gap>\n</spine>\n</sequence>\n</project>\n</event>\n</library>\n</fcpxml>\n");

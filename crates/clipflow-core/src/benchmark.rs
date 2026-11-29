@@ -188,6 +188,7 @@ pub fn run(
     cfg: &BenchConfig,
     params: &ProcessingParams,
     hw: Option<HardwareInfo>,
+    host: &ModelHost,
     cancel: &Arc<AtomicBool>,
     mut progress: impl FnMut(&str, f32),
 ) -> Result<BenchReport> {
@@ -295,7 +296,8 @@ pub fn run(
     // 7 + 8. Model load and transcription.
     step("Model load", 6.0, &mut progress);
     let have_model = cfg.model_path.as_ref().map(|p| p.exists()).unwrap_or(false);
-    let host = ModelHost::new(transcription::default_factory());
+    // Measure a cold load: release whatever the host currently holds.
+    host.unload();
     let gpu = params.gpu_backend;
     if !transcription::engine_available() {
         stages.push(skipped("model_load", "built without the whisper feature"));
@@ -395,6 +397,16 @@ fn synthetic_cameras() -> Vec<Camera> {
     ]
 }
 
+/// Save `<label>-<profile>-<time>.json` and `.md` into `dir`; returns the JSON path.
+pub fn save(r: &BenchReport, dir: &std::path::Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let stem = format!("{}-{:?}-{}", r.label, r.params.profile, r.created_unix).to_lowercase();
+    let json = dir.join(format!("{stem}.json"));
+    std::fs::write(&json, serde_json::to_vec_pretty(r)?)?;
+    crate::util::write_text(&json.with_extension("md"), &to_markdown(r))?;
+    Ok(json)
+}
+
 /// Human-readable Markdown summary.
 pub fn to_markdown(r: &BenchReport) -> String {
     use std::fmt::Write;
@@ -449,7 +461,8 @@ mod tests {
         let hw = HardwareInfo::fallback();
         let p = resolve(PerformanceProfile::Balanced, &hw, &Default::default());
         let cfg = BenchConfig { synthetic_s: 120.0, ..Default::default() };
-        let r = run(&cfg, &p, Some(hw), &Arc::new(AtomicBool::new(false)), |_, _| {}).unwrap();
+        let host = ModelHost::new(transcription::default_factory());
+        let r = run(&cfg, &p, Some(hw), &host, &Arc::new(AtomicBool::new(false)), |_, _| {}).unwrap();
         assert!(r.stages.iter().any(|s| s.name == "dsp_envelope_synthetic" && s.speed_x.unwrap_or(0.0) > 1.0));
         assert!(to_markdown(&r).contains("| silence_detection |"));
     }

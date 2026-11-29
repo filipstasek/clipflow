@@ -67,13 +67,22 @@ impl ActivityEnvelope {
 
     /// Percentile of window levels (0–100), ignoring digital silence.
     pub fn percentile(&self, p: f32) -> f32 {
+        self.percentiles(&[p])[0]
+    }
+
+    /// Several percentiles from one copy, each found in O(n) by selection.
+    pub fn percentiles(&self, ps: &[f32]) -> Vec<f32> {
         let mut v: Vec<f32> = self.db.iter().copied().filter(|d| *d > FLOOR_DB + 1.0).collect();
         if v.is_empty() {
-            return FLOOR_DB;
+            return vec![FLOOR_DB; ps.len()];
         }
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let idx = ((p / 100.0) * (v.len() - 1) as f32).round() as usize;
-        v[idx.min(v.len() - 1)]
+        let last = v.len() - 1;
+        ps.iter()
+            .map(|p| {
+                let idx = (((p / 100.0) * last as f32).round() as usize).min(last);
+                *v.select_nth_unstable_by(idx, |a, b| a.total_cmp(b)).1
+            })
+            .collect()
     }
 
     /// Down-sampled envelope for drawing a waveform overview (mean level per
@@ -293,8 +302,8 @@ pub fn kept_ranges(duration: f64, cuts: &[CutProposal]) -> Vec<(f64, f64)> {
 /// Turn an envelope into cut proposals. Pure and fast.
 pub fn detect(env: &ActivityEnvelope, p: &SilenceParams) -> SilenceResult {
     let w = env.window_s();
-    let noise_floor = env.percentile(10.0);
-    let speech = env.percentile(90.0);
+    let pc = env.percentiles(&[10.0, 90.0]);
+    let (noise_floor, speech) = (pc[0], pc[1]);
     let threshold = if p.auto_threshold {
         // Floor + margin, but never so high that normal speech counts as silence.
         let t = noise_floor + p.auto_margin_db;

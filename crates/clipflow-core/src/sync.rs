@@ -39,20 +39,25 @@ pub fn estimate_offset(reference: &ActivityEnvelope, other: &ActivityEnvelope, m
     if n < 50 || b.len() < 50 {
         return Err(CoreError::Invalid("recordings too short to synchronize".into()));
     }
-    let norm_a: f32 = a[..n].iter().map(|x| x * x).sum::<f32>().sqrt();
+    let a = &a[..n];
+    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    // cum[k] = Σ b[..k]², so the energy of any window of b is O(1).
+    let mut cum = Vec::with_capacity(b.len() + 1);
+    cum.push(0f64);
+    for y in &b {
+        cum.push(cum.last().unwrap() + (*y as f64) * (*y as f64));
+    }
     let mut best = (f32::MIN, 0i64);
     for lag in -max_lag..=max_lag {
-        let mut dot = 0f32;
-        let mut nb = 0f32;
-        for i in 0..n {
-            let j = i as i64 + lag;
-            if j < 0 || j as usize >= b.len() {
-                continue;
-            }
-            let y = b[j as usize];
-            dot += a[i] * y;
-            nb += y * y;
+        // Overlap of a[i] with b[i + lag], clamped once instead of per sample.
+        let lo = (-lag).max(0) as usize;
+        let hi = (n as i64).min(b.len() as i64 - lag).max(0) as usize;
+        if hi <= lo {
+            continue;
         }
+        let off = (lo as i64 + lag) as usize;
+        let dot: f32 = a[lo..hi].iter().zip(&b[off..off + (hi - lo)]).map(|(x, y)| x * y).sum();
+        let nb = (cum[off + (hi - lo)] - cum[off]) as f32;
         if nb > 0.0 {
             let c = dot / (norm_a * nb.sqrt()).max(1e-9);
             if c > best.0 {

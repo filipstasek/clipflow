@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, pickSave, pickTimeline } from "../lib/api";
-  import { multicam as s } from "../lib/session.svelte";
+  import { call, exportOutput, pickTimeline, SENT_TO_RESOLVE, TARGETS } from "../lib/api";
+  import { multicam as s, type MicRow } from "../lib/session.svelte";
   import { clock, duration, fileName, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import FilePick from "../lib/components/FilePick.svelte";
@@ -76,7 +76,7 @@
     if (!mics.length) return app.notify("Add at least one microphone file", "err");
     try {
       s.taskId = await call<number>("start_mic_diarization", {
-        mics: mics.map((m) => ({ speaker: m.speaker, audio: { path: m.path, channel: m.channel ?? null }, offset_s: m.offset_s ?? 0 })),
+        mics: mics.map((m) => ({ speaker: m.speaker, audio: micRef(m) })),
       });
       const t = await app.wait(s.taskId);
       s.turns = t.result.turns as SpeakerTurn[];
@@ -89,16 +89,14 @@
   }
 
   async function autoSync(c: Camera) {
-    const refMic = s.masterAudio ? s.mics.find((m) => m.path === s.masterAudio) : s.mics.find((m) => m.path);
-    const ref = s.masterAudio ?? refMic?.path;
-    // The estimate is relative to the reference file; shift it onto the timeline clock.
-    const refOffset = refMic?.offset_s ?? 0;
+    const ref = s.masterAudio ? masterRef() : micRef(s.mics.find((m) => m.path));
     if (!ref || !c.media_path) return app.notify("Needs a camera file and a reference (master audio or a microphone)", "err");
     syncing = c.id;
     try {
-      const id = await call<number>("start_sync_analysis", { reference: { path: ref }, other: { path: c.media_path } });
+      // The backend returns the offset on the timeline clock.
+      const id = await call<number>("start_sync_analysis", { reference: ref, other: { path: c.media_path } });
       const t = await app.wait(id);
-      c.sync_offset_s = Math.round((t.result.offset_s + refOffset) * 1000) / 1000;
+      c.sync_offset_s = Math.round(t.result.offset_s * 1000) / 1000;
       app.notify(`${c.name}: offset ${c.sync_offset_s.toFixed(2)} s (confidence ${(t.result.confidence * 100).toFixed(0)}%)`, t.result.confidence > 0.5 ? "ok" : "info");
       replan();
     } catch (e) {
@@ -106,6 +104,15 @@
     } finally {
       syncing = null;
     }
+  }
+
+  // Audio sources as the backend expects them: file + position on the timeline.
+  function micRef(m: MicRow | undefined) {
+    return m?.path ? { path: m.path, channel: m.channel ?? null, offset_s: m.offset_s ?? 0 } : null;
+  }
+  function masterRef() {
+    if (!s.masterAudio) return null;
+    return { path: s.masterAudio, offset_s: s.mics.find((m) => m.path === s.masterAudio)?.offset_s ?? 0 };
   }
 
   async function replanNow() {
@@ -137,16 +144,14 @@
   async function exportTo(target: ExportTarget, toResolve = false) {
     if (!s.plan) return;
     if (s.cameras.some((c) => !c.media_path)) return app.notify("Every camera needs a media file before export", "err");
-    const ext = target === "premiere_pro" ? "xml" : "fcpxml";
-    const out = toResolve
-      ? await call<string>("bridge_output_path", { name: `${s.source ?? "multicam"} ClipFlow`, ext })
-      : await pickSave(`multicam_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
+    const t = TARGETS[target];
+    const out = await exportOutput({ toResolve, name: `${s.source ?? "multicam"} ClipFlow`, ext: t.ext, label: t.label });
     if (!out) return;
     try {
       await call("export_multicam", {
-        req: { cameras: $state.snapshot(s.cameras), shots: $state.snapshot(s.plan.shots), master_audio: s.masterAudio, master_offset_s: s.mics.find((m) => m.path === s.masterAudio)?.offset_s ?? 0, target, output: out },
+        req: { cameras: $state.snapshot(s.cameras), shots: $state.snapshot(s.plan.shots), master_audio: masterRef(), target, output: out },
       });
-      app.notify(toResolve ? "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result" : `Exported ${fileName(out)}`, "ok");
+      app.notify(toResolve ? SENT_TO_RESOLVE : `Exported ${fileName(out)}`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     }

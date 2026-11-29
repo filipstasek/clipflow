@@ -8,7 +8,6 @@ class AppStore {
   resources = $state<ResourceSnapshot | null>(null);
   /** CPU history for the sparkline (last 60 s). */
   cpuHistory = $state<number[]>([]);
-  ramHistory = $state<number[]>([]);
   tasks = $state<TaskInfo[]>([]);
   page = $state("overview");
   toast = $state<{ text: string; kind: "ok" | "err" | "info" } | null>(null);
@@ -19,10 +18,11 @@ class AppStore {
     this.system = await call<SystemInfo>("get_system");
     this.tasks = await call<TaskInfo[]>("list_tasks");
     await on<TaskInfo>("task", (t) => this.upsert(t));
+    // Hardware detection finishes after start-up; the backend pushes the result.
+    await on<SystemInfo>("system", (s) => (this.system = s));
     await on<ResourceSnapshot>("resources", (r) => {
       this.resources = r;
       this.cpuHistory = [...this.cpuHistory.slice(-59), r.process_cpu_percent];
-      this.ramHistory = [...this.ramHistory.slice(-59), r.process_rss_bytes];
     });
   }
 

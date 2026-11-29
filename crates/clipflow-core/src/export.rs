@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::multicam::{Camera, Shot};
-use crate::timecode::FrameRate;
+use crate::timecode::{srt_time, FrameRate};
 use crate::transcription::Segment;
 use crate::{CoreError, Result};
 
@@ -35,7 +35,7 @@ impl SourceMedia {
     pub fn from_info(info: &crate::media::MediaInfo) -> Self {
         let v = info.video.as_ref();
         Self {
-            name: info.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            name: crate::util::file_name(&info.path),
             path: info.path.clone(),
             duration_s: info.duration_s,
             has_video: v.is_some(),
@@ -170,7 +170,7 @@ impl Timeline {
 
 // ---------------------------------------------------------------- helpers
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -415,17 +415,13 @@ pub fn to_fcpxml(t: &Timeline) -> String {
 // ---------------------------------------------------------------- subtitles
 
 pub fn to_srt(segments: &[Segment]) -> String {
-    fn ts(t: f64) -> String {
-        let ms = (t.max(0.0) * 1000.0).round() as u64;
-        format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
-    }
     let mut out = String::new();
     for (i, s) in segments.iter().enumerate() {
         let text = match &s.speaker {
             Some(sp) => format!("[{sp}] {}", s.text),
             None => s.text.clone(),
         };
-        let _ = write!(out, "{}\n{} --> {}\n{}\n\n", i + 1, ts(s.start_s), ts(s.end_s), text);
+        let _ = write!(out, "{}\n{} --> {}\n{}\n\n", i + 1, srt_time(s.start_s), srt_time(s.end_s), text);
     }
     out
 }
@@ -454,11 +450,7 @@ impl ExportTarget {
 }
 
 pub fn write(target: ExportTarget, t: &Timeline, path: &Path) -> Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(path, target.render(t))?;
-    Ok(())
+    Ok(crate::util::write_text(path, &target.render(t))?)
 }
 
 #[cfg(test)]

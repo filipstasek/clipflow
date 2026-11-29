@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clipflow_core::cache::BoundedCache;
-use clipflow_core::hardware::{self, HardwareInfo};
-use clipflow_core::media::Ffmpeg;
+use clipflow_core::hardware::HardwareInfo;
+use clipflow_core::media::{Ffmpeg, MediaInfo};
 use clipflow_core::models::ModelStore;
 use clipflow_core::profiles::{self, ProcessingParams};
 use clipflow_core::resources::ResourceMonitor;
@@ -25,8 +25,10 @@ pub struct AppState {
     pub monitor: Arc<ResourceMonitor>,
     pub host: Arc<ModelHost>,
     pub ffmpeg: RwLock<Option<Ffmpeg>>,
-    /// Small in-memory LRU of envelopes (each ≤ ~1 MB per hour of audio).
+    /// Small in-memory set of envelopes (each ≤ ~1 MB per hour of audio).
     pub envelopes: RwLock<HashMap<String, Arc<ActivityEnvelope>>>,
+    /// ffprobe results keyed by file identity (path + size + mtime).
+    probes: RwLock<HashMap<String, MediaInfo>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -35,8 +37,8 @@ impl AppState {
     pub fn new(queue_events: Arc<dyn clipflow_core::tasks::TaskEvents>) -> Shared {
         let dirs = AppDirs::discover();
         let settings = AppSettings::load(&dirs.settings_file());
-        // Hardware detection never blocks or fails startup.
-        let hw = if settings.detect_on_startup { hardware::detect() } else { HardwareInfo::fallback() };
+        // Real detection runs in the background after the window opens.
+        let hw = HardwareInfo::fallback();
         let profile = settings.profile.unwrap_or_else(|| profiles::recommend(&hw));
         let params = profiles::resolve(profile, &hw, &settings.overrides);
         let queue = TaskQueue::new(limits(&params, &settings), queue_events);
@@ -57,6 +59,7 @@ impl AppState {
             host: Arc::new(ModelHost::new(transcription::default_factory())),
             ffmpeg: RwLock::new(ffmpeg),
             envelopes: RwLock::new(HashMap::new()),
+            probes: RwLock::new(HashMap::new()),
         })
     }
 
@@ -71,7 +74,32 @@ impl AppState {
         let pc = p.clone();
         self.queue.set_pressure_probe(move || m.pressure(&pc));
         *self.params.write() = p;
-        *self.ffmpeg.write() = Ffmpeg::locate(s.ffmpeg_path.as_deref()).ok().map(|f| f.with_priority(s.effective_priority()));
+        // Locating FFmpeg spawns processes; only redo it when the path changed.
+        let mut ff = self.ffmpeg.write();
+        let same_path = ff.as_ref().map(|f| s.ffmpeg_path.as_ref().map_or(true, |p| *p == f.ffmpeg)).unwrap_or(false);
+        if same_path {
+            if let Some(f) = ff.as_mut() {
+                f.priority = s.effective_priority();
+            }
+        } else {
+            *ff = Ffmpeg::locate(s.ffmpeg_path.as_deref()).ok().map(|f| f.with_priority(s.effective_priority()));
+        }
+    }
+
+    /// ffprobe with a cache: one probe per file version per session.
+    pub fn probe(&self, path: &Path) -> clipflow_core::Result<MediaInfo> {
+        let key = BoundedCache::media_key(path);
+        if let Some(i) = self.probes.read().get(&key) {
+            return Ok(i.clone());
+        }
+        let ff = self.ffmpeg().map_err(clipflow_core::CoreError::Media)?;
+        let info = ff.probe(path)?;
+        let mut m = self.probes.write();
+        if m.len() >= 64 {
+            m.clear();
+        }
+        m.insert(key, info.clone());
+        Ok(info)
     }
 
     pub fn models(&self) -> ModelStore {
@@ -84,10 +112,6 @@ impl AppState {
 
     pub fn ffmpeg(&self) -> Result<Ffmpeg, String> {
         self.ffmpeg.read().clone().ok_or_else(|| clipflow_core::CoreError::FfmpegNotFound.to_string())
-    }
-
-    pub fn proxies_dir(&self) -> PathBuf {
-        self.dirs.cache(&self.settings.read()).join("proxies")
     }
 
     pub fn benchmarks_dir(&self) -> PathBuf {
