@@ -34,12 +34,25 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      release_id: ${{ steps.r.outputs.id }}
     steps:
       - uses: actions/checkout@v4
       - id: v
         run: |
           base=$(node -p "require('./src-tauri/tauri.conf.json').version")
           echo "version=${base}-beta.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      # Create the release once, so the parallel builds only upload to it
+      # (several jobs creating the same release at once race and fail).
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.v.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          printf '%s\n\n**Beta.** Download for your system:\n- Windows: `ClipFlow_*_x64-setup.exe`\n- Mac (M1–M4): `ClipFlow_*_aarch64.dmg`\n- Mac (Intel): `ClipFlow_*_x64.dmg`\n' "$NOTES" > notes.md
+          gh release create "v$VERSION" --prerelease --target "$GITHUB_SHA" --title "ClipFlow $VERSION" --notes-file notes.md
+          echo "id=$(gh api "repos/$GH_REPO/releases/tags/v$VERSION" --jq .id)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -90,17 +103,7 @@ jobs:
           projectPath: src-tauri
           tauriScript: npx --prefix ../ui tauri
           args: ${{ matrix.args }} --features ${{ matrix.features }}
-          tagName: v${{ needs.version.outputs.version }}
-          releaseName: ClipFlow ${{ needs.version.outputs.version }}
-          releaseBody: |
-            ${{ inputs.notes }}
-
-            **Beta.** Download for your system:
-            - Windows: `ClipFlow_*_x64-setup.exe`
-            - Mac (M1–M4): `ClipFlow_*_aarch64.dmg`
-            - Mac (Intel): `ClipFlow_*_x64.dmg`
-          releaseDraft: false
-          prerelease: true
+          releaseId: ${{ needs.version.outputs.release_id }}
           includeUpdaterJson: true
 
   beta-channel:
