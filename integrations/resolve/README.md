@@ -1,15 +1,45 @@
-# DaVinci Resolve bridge (works with the free version)
+# DaVinci Resolve integration (free and Studio)
 
-ClipFlow can install these scripts for you (Settings → Editor integration), or copy them manually to:
+ClipFlow installs these scripts for you (Settings → Editor integration → *Install Resolve scripts*), or copy them to:
 
 - Windows: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Edit\`
 - macOS: `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit/`
 
-Then in Resolve: **Workspace → Scripts → Edit →**
+Restart Resolve once after installing.
 
-- **ClipFlow - Send Timeline** — exports the current timeline to `~/ClipFlow/bridge/inbox`. In ClipFlow press *Load from editor*.
-- **ClipFlow - Import Result** — imports the newest ClipFlow result from `~/ClipFlow/bridge/outbox` as a new timeline.
+## Live link — `ClipFlow.lua` (recommended)
 
-The free version runs scripts from this menu (external scripting needs Studio). Without the scripts the same works manually: *File → Export → Timeline → FCPXML* and *File → Import → Timeline*.
+In Resolve: **Workspace → Scripts → ClipFlow**. A small window opens; keep it open while you work. ClipFlow then works on the timeline that is open in Resolve:
 
-Premiere Pro: *File → Export → Final Cut Pro XML* → open in ClipFlow; import results with *File → Import*.
+| In ClipFlow | What happens in Resolve |
+|---|---|
+| Silence cuts → *Resolve timeline* → *Analyze timeline* | Renders the timeline audio (WAV) for analysis |
+| Silence cuts → *Apply cuts in Resolve* | Builds a **new** timeline with only the kept ranges (all tracks) |
+| Transcription → *Resolve timeline* | Renders the audio, transcribes it; times match the timeline |
+| Captions → *Add to “…” in Resolve* | Adds styled **Text+** clips on a new video track |
+| Multicam → *Use “…”* | Reads cameras (video tracks), microphones (audio tracks) and sync offsets |
+| Multicam → *Build edit in Resolve* | Builds a **new** timeline with the chosen camera per shot, all audio kept |
+
+Your original timeline is never changed: cuts and multicam edits are new timelines; captions go on a new track.
+
+Notes:
+
+- Captions need a **Text+ title in the Media Pool** once (drag *Text+* from *Effects → Titles* into the Media Pool). ClipFlow uses it as the template.
+- Rendering the timeline audio changes the render settings on the Deliver page (WAV, audio only). The render job is removed afterwards.
+- New timelines contain clips from the Media Pool; effects and grades applied to timeline clips are not copied.
+- The script is plain Lua (built into Resolve), so no Python installation is needed. It talks to ClipFlow through `~/ClipFlow/bridge/live` — no network.
+
+## File bridge (fallback)
+
+- **ClipFlow - Send Timeline** exports the current timeline as FCPXML to `~/ClipFlow/bridge/inbox` (ClipFlow: *Load from Resolve*).
+- **ClipFlow - Import Result** imports the newest ClipFlow result from `~/ClipFlow/bridge/outbox` as a new timeline. These two need Python 3 installed for Resolve.
+
+Without any script: *File → Export → Timeline → FCPXML* and *File → Import → Timeline*.
+
+## Premiere Pro
+
+*File → Export → Final Cut Pro XML* → *Open timeline XML…* in ClipFlow; bring results back with *File → Import*. Captions: import the SRT as a caption track.
+
+## Tests
+
+`luajit test/run.lua` runs the script's actions against a mock of the Resolve API (`test/mock_resolve.lua`). It checks the logic, not Resolve itself — please report anything that behaves differently in Resolve.

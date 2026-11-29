@@ -349,6 +349,18 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return [];
       case "resources":
         return null;
+      case "resolve_status":
+        return demoResolve;
+      case "resolve_timeline":
+        return mockCall("import_editor_timeline", {});
+      case "start_resolve_audio":
+        return mockCall("start_audio_analysis", { audio: { path: "Podcast E42 (timeline mix)" } });
+      case "resolve_apply_cuts":
+        return { timeline: "Podcast E42 · ClipFlow cuts", pieces: 452, skipped: 0 };
+      case "resolve_build_multicam":
+        return { timeline: "Podcast E42 · ClipFlow multicam", pieces: 238, shots_without_media: 0 };
+      case "resolve_add_captions":
+        return { added: (a.captions ?? []).length, styled: (a.captions ?? []).length, track: 4 };
       case "caption_presets":
         return { presets: captionPresets(), fonts: ["Montserrat", "Poppins", "Inter", "Bebas Neue", "Roboto", "Open Sans", "Anton", "Lato"] };
       case "build_captions":
@@ -380,6 +392,8 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
   })();
   return r as T;
 }
+
+const demoResolve = { time: Date.now() / 1000, project: "Podcast", timeline: "Podcast E42", version: "1", busy: false };
 
 // Fake resource stream.
 if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {

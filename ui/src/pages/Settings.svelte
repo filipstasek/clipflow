@@ -126,7 +126,8 @@
         <div class="col">
           <div class="integ">
             <div class="row"><b class="grow">DaVinci Resolve</b>{#if bridge?.resolve_scripts_installed}<span class="badge ok"><Icon name="check" size={12} />Scripts installed</span>{:else}<span class="badge">Not installed</span>{/if}</div>
-            <p class="small muted">Works with the free version: in Resolve use <b>Workspace › Scripts › ClipFlow - Send Timeline</b> and <b>ClipFlow - Import Result</b>.</p>
+            <p class="small muted">Works with the free version. In Resolve open <b>Workspace › Scripts › ClipFlow</b> and keep its small window open: ClipFlow then reads the current timeline, renders its audio, builds cut and multicam timelines and adds Text+ captions directly. A Text+ title must be in the Media Pool once for captions.</p>
+            <p class="small muted">Status: {#if app.resolve}<b style="color:var(--ok)">connected</b> · {app.resolve.project} › {app.resolve.timeline}{:else}not connected{/if}</p>
             <button class="btn sm" style="align-self:flex-start" onclick={installScripts}><Icon name="download" size={13} /> {bridge?.resolve_scripts_installed ? "Reinstall" : "Install"} Resolve scripts</button>
           </div>
           <div class="integ">

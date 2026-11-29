@@ -8,6 +8,8 @@ ClipFlow finds silences, transcribes speech (Slovak first), works out who is spe
 | Silence cuts | Multicam from a Resolve timeline |
 |---|---|
 | ![Silence](docs/screenshots/2-silence.png) | ![Multicam](docs/screenshots/11-multicam-from-resolve.png) |
+| **Silence cuts on the live Resolve timeline** | |
+| ![Resolve](docs/screenshots/13-silence-resolve.png) | |
 | **Captions — Reels style** | **Captions — YouTube style** |
 | ![Reels](docs/screenshots/9-captions-reels.png) | ![YouTube](docs/screenshots/10-captions-youtube.png) |
 
@@ -39,7 +41,8 @@ ClipFlow finds silences, transcribes speech (Slovak first), works out who is spe
 | Proxy generation (on demand, profile resolution) | ✅ (backend; UI hook next phase) |
 | Benchmarks (CLI + in-app, incl. UI frame-gap measurement) | ✅ |
 | **Editor timelines in**: Resolve FCPXML / Premiere FCP7 XML → cameras, mics, sync offsets (no file picking) | ✅ |
-| **Resolve bridge scripts** (free version): Send Timeline / Import Result | ✅ (needs testing in Resolve) |
+| **Resolve live link** (`ClipFlow.lua`, free version): read timeline, render audio, apply cuts, build multicam, add Text+ captions | ✅ logic tested against a Resolve API mock — needs testing in Resolve |
+| Resolve file bridge (Send Timeline / Import Result) | ✅ fallback |
 | **Styled captions**: word timing, Reels/YouTube presets, Slovak line rules → SRT, ASS, Resolve titles | ✅ |
 | Installers: Windows `.exe`/`.msi`, macOS `.dmg` (GitHub Releases on tag `v*`) | ✅ workflow (unsigned) |
 
@@ -94,7 +97,7 @@ Push a tag (`git tag v0.2.0 && git push --tags`) and the *Release* workflow buil
 
 ## Editor workflow
 
-- **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*. In Resolve: *Workspace → Scripts → ClipFlow - Send Timeline*, then *Load from Resolve* in ClipFlow. Results go back with *Send to Resolve* + *ClipFlow - Import Result* (always a new timeline). See [integrations/resolve](integrations/resolve/README.md).
+- **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*, restart Resolve, then *Workspace → Scripts → ClipFlow* and keep its window open. Every page gets a *Resolve timeline* source and actions that act in Resolve directly (new cut / multicam timelines, Text+ captions on a new track). See [integrations/resolve](integrations/resolve/README.md).
 - **Premiere Pro:** *File → Export → Final Cut Pro XML* → *Open timeline XML…* in ClipFlow; import results with *File → Import*; captions as an SRT caption track.
 
 ## Benchmarking

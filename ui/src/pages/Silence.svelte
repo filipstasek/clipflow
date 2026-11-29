@@ -4,7 +4,7 @@
   import { silence as s } from "../lib/session.svelte";
   import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
-  import FilePick from "../lib/components/FilePick.svelte";
+  import SourcePicker from "../lib/components/SourcePicker.svelte";
   import Waveform from "../lib/components/Waveform.svelte";
   import Slider from "../lib/components/Slider.svelte";
   import ProgressRow from "../lib/components/ProgressRow.svelte";
@@ -23,12 +23,16 @@
     Tight: { min_silence_ms: 300, padding_ms: 60, merge_gap_ms: 220, auto_margin_db: 10, keep_breaths: false },
   };
 
+  const ready = $derived(s.source === "file" ? !!s.path : !!app.resolve);
+
   async function analyze() {
-    if (!s.path) return;
+    if (!ready) return;
     s.result = null;
     s.analysis = null;
     try {
-      s.taskId = await call<number>("start_audio_analysis", { audio: { path: s.path } });
+      s.taskId = s.source === "resolve"
+        ? await call<number>("start_resolve_audio")
+        : await call<number>("start_audio_analysis", { audio: { path: s.path } });
       const t = await app.wait(s.taskId);
       s.analysis = t.result as AnalysisResult;
       await detect();
@@ -62,6 +66,22 @@
     for (const c of s.result.proposals) c.accepted = v;
   }
 
+  /** Live link: Resolve builds a new, cut timeline from the current one. */
+  async function applyInResolve() {
+    if (!s.result) return;
+    exporting = "davinci_resolve";
+    try {
+      const r = await call<{ timeline: string; pieces: number }>("resolve_apply_cuts", {
+        cuts: $state.snapshot(s.result.proposals), durationS: s.result.duration_s, name: null,
+      });
+      app.notify(`Created “${r.timeline}” in Resolve (${r.pieces} clips)`, "ok");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    } finally {
+      exporting = null;
+    }
+  }
+
   async function exportTo(target: ExportTarget, toResolve = false) {
     if (!s.result || !s.path) return;
     const t = TARGETS[target];
@@ -91,8 +111,8 @@
     <div class="col main">
       <div class="card">
         <div class="row">
-          <div class="grow"><FilePick bind:path={s.path} label="Choose a video or audio file" /></div>
-          <button class="btn primary" disabled={!s.path || busy} onclick={analyze}><Icon name="wave" size={15} /> Analyze audio</button>
+          <SourcePicker bind:source={s.source} bind:path={s.path} />
+          <button class="btn primary" disabled={!ready || busy} onclick={analyze}><Icon name="wave" size={15} /> {s.source === "resolve" ? "Analyze timeline" : "Analyze audio"}</button>
         </div>
         {#if task}<div style="margin-top:12px"><ProgressRow {task} /></div>{/if}
       </div>
@@ -178,7 +198,11 @@
         <div class="card-head"><h2>Export</h2></div>
         <p class="muted small" style="margin-bottom:12px">Creates a timeline referencing your original media with the accepted cuts applied. Nothing is rendered.</p>
         <div class="col">
-          <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve", true)}><Icon name="send" size={15} /> Send to Resolve</button>
+          {#if s.source === "resolve"}
+            <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting || !app.resolve} onclick={applyInResolve}><Icon name="scissors" size={15} /> Apply cuts in Resolve</button>
+          {:else}
+            <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve", true)}><Icon name="send" size={15} /> Send to Resolve</button>
+          {/if}
           <button class="btn" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("premiere_pro")}><Icon name="download" size={15} /> Premiere Pro (.xml)</button>
           <button class="btn" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve")}><Icon name="download" size={15} /> DaVinci Resolve (.fcpxml)</button>
         </div>

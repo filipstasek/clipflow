@@ -1,0 +1,610 @@
+--[[
+ClipFlow · live link for DaVinci Resolve (free and Studio)
+
+Run from Workspace → Scripts → Edit → ClipFlow. A small window opens and
+stays connected while it is open. ClipFlow (the desktop app) then works on
+your current timeline directly:
+
+  • reads tracks, clips and positions (multicam setup without picking files)
+  • renders the timeline audio for silence detection and transcription
+  • builds a new, cut timeline from silence cuts
+  • builds a new multicam edit from camera decisions
+  • adds styled Text+ captions on a new video track
+
+Your original timeline is never modified: cuts and multicam edits are built
+as new timelines; captions go on a new track.
+
+Communication is a folder (~/ClipFlow/bridge/live): ClipFlow writes
+request.json, this script answers with response-<id>.json and keeps
+heartbeat.json fresh. No network, no extra libraries (Lua is built into
+Resolve; Python is not needed).
+]]
+
+local VERSION = "1"
+local SEP = package.config:sub(1, 1)
+local HOME = os.getenv("HOME") or os.getenv("USERPROFILE") or "."
+local LIVE = table.concat({ HOME, "ClipFlow", "bridge", "live" }, SEP)
+
+-- ------------------------------------------------------------------ JSON
+
+local json = {}
+
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+local ARRAY = { __jsontype = "array" }
+
+--- Mark a table as a JSON array, so an empty one encodes as [] not {}.
+function json.array(t) return setmetatable(t or {}, ARRAY) end
+
+local function is_array(t)
+  if getmetatable(t) == ARRAY then return true end
+  local n = 0
+  for k in pairs(t) do
+    if type(k) ~= "number" then return false end
+    n = n + 1
+  end
+  return n == #t
+end
+
+function json.encode(v)
+  local t = type(v)
+  if v == nil or v == json.null then return "null" end
+  if t == "boolean" then return v and "true" or "false" end
+  if t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then return "null" end
+    if math.floor(v) == v and math.abs(v) < 1e15 then return string.format("%d", v) end
+    return string.format("%.6f", v)
+  end
+  if t == "string" then
+    return '"' .. v:gsub('[%c"\\]', function(c) return escapes[c] or string.format("\\u%04x", c:byte()) end) .. '"'
+  end
+  if t == "table" then
+    local out = {}
+    if is_array(v) and (next(v) ~= nil or getmetatable(v) == ARRAY) then
+      for i = 1, #v do out[#out + 1] = json.encode(v[i]) end
+      return "[" .. table.concat(out, ",") .. "]"
+    end
+    if next(v) == nil then return "{}" end
+    for k, val in pairs(v) do out[#out + 1] = json.encode(tostring(k)) .. ":" .. json.encode(val) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  return "null"
+end
+
+json.null = setmetatable({}, { __tostring = function() return "null" end })
+
+local function utf8_char(cp)
+  if cp < 0x80 then return string.char(cp) end
+  if cp < 0x800 then return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40) end
+  return string.char(0xE0 + math.floor(cp / 0x1000), 0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+end
+
+function json.decode(s)
+  local i = 1
+  local function ws() i = s:find("[^ \t\r\n]", i) or #s + 1 end
+  local value
+  local function str()
+    i = i + 1
+    local buf = {}
+    while true do
+      local c = s:sub(i, i)
+      if c == "" then error("unterminated string") end
+      if c == '"' then i = i + 1 break end
+      if c == "\\" then
+        local e = s:sub(i + 1, i + 1)
+        local map = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", ['"'] = '"', ["\\"] = "\\", ["/"] = "/" }
+        if e == "u" then
+          local cp = tonumber(s:sub(i + 2, i + 5), 16)
+          if cp >= 0xD800 and cp <= 0xDBFF and s:sub(i + 6, i + 7) == "\\u" then
+            local lo = tonumber(s:sub(i + 8, i + 11), 16)
+            cp = 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)
+            i = i + 6
+            buf[#buf + 1] = string.char(0xF0 + math.floor(cp / 0x40000), 0x80 + math.floor(cp / 0x1000) % 0x40, 0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+          else
+            buf[#buf + 1] = utf8_char(cp)
+          end
+          i = i + 6
+        else
+          buf[#buf + 1] = map[e] or e
+          i = i + 2
+        end
+      else
+        local j = s:find('["\\]', i) or #s + 1
+        buf[#buf + 1] = s:sub(i, j - 1)
+        i = j
+      end
+    end
+    return table.concat(buf)
+  end
+  function value()
+    ws()
+    local c = s:sub(i, i)
+    if c == "{" then
+      i = i + 1
+      local obj = {}
+      ws()
+      if s:sub(i, i) == "}" then i = i + 1 return obj end
+      while true do
+        ws()
+        local k = str()
+        ws()
+        i = i + 1 -- colon
+        obj[k] = value()
+        ws()
+        local d = s:sub(i, i)
+        i = i + 1
+        if d == "}" then return obj end
+      end
+    elseif c == "[" then
+      i = i + 1
+      local arr = {}
+      ws()
+      if s:sub(i, i) == "]" then i = i + 1 return arr end
+      while true do
+        arr[#arr + 1] = value()
+        ws()
+        local d = s:sub(i, i)
+        i = i + 1
+        if d == "]" then return arr end
+      end
+    elseif c == '"' then
+      return str()
+    elseif s:sub(i, i + 3) == "true" then i = i + 4 return true
+    elseif s:sub(i, i + 4) == "false" then i = i + 5 return false
+    elseif s:sub(i, i + 3) == "null" then i = i + 4 return nil
+    else
+      local num = s:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i)
+      if not num or num == "" then error("bad JSON at " .. i) end
+      i = i + #num
+      return tonumber(num)
+    end
+  end
+  return value()
+end
+
+-- ------------------------------------------------------------------ files
+
+local function path(...) return table.concat({ LIVE, ... }, SEP) end
+
+local function read_file(p)
+  local f = io.open(p, "rb")
+  if not f then return nil end
+  local s = f:read("*a")
+  f:close()
+  return s
+end
+
+local function write_atomic(p, s)
+  local tmp = p .. ".tmp"
+  local f = assert(io.open(tmp, "wb"))
+  f:write(s)
+  f:close()
+  os.remove(p)
+  assert(os.rename(tmp, p))
+end
+
+local function ensure_dir()
+  if SEP == "\\" then
+    os.execute('mkdir "' .. LIVE .. '" 2>nul')
+  else
+    os.execute('mkdir -p "' .. LIVE .. '"')
+  end
+end
+
+-- ------------------------------------------------------------------ Resolve access
+
+local resolve = (type(Resolve) == "function" and Resolve()) or (bmd and bmd.scriptapp and bmd.scriptapp("Resolve")) or resolve
+
+local function project()
+  local pm = resolve:GetProjectManager()
+  local p = pm and pm:GetCurrentProject()
+  if not p then error("No project open") end
+  return p
+end
+
+local function current_timeline()
+  local tl = project():GetCurrentTimeline()
+  if not tl then error("Open a timeline first") end
+  return tl
+end
+
+local function fps_of(tl)
+  local f = tonumber(tl:GetSetting("timelineFrameRate")) or 25
+  -- Resolve reports 23.976 / 29.97 / 59.94 as decimals.
+  return f
+end
+
+local function frames(seconds, fps) return math.floor(seconds * fps + 0.5) end
+
+-- ------------------------------------------------------------------ actions
+
+local actions = {}
+
+function actions.ping()
+  return { version = VERSION }
+end
+
+--- Tracks, clips, file paths and positions of the current timeline.
+function actions.timeline_info()
+  local tl = current_timeline()
+  local fps = fps_of(tl)
+  local start = tl:GetStartFrame()
+  local out = {
+    project = project():GetName(),
+    name = tl:GetName(),
+    fps = fps,
+    start_frame = start,
+    end_frame = tl:GetEndFrame(),
+    width = tonumber(tl:GetSetting("timelineResolutionWidth")) or 1920,
+    height = tonumber(tl:GetSetting("timelineResolutionHeight")) or 1080,
+    clips = json.array(),
+  }
+  for _, kind in ipairs({ "video", "audio" }) do
+    for t = 1, tl:GetTrackCount(kind) do
+      for _, item in ipairs(tl:GetItemListInTrack(kind, t) or {}) do
+        local mpi = item:GetMediaPoolItem()
+        local file = mpi and mpi:GetClipProperty("File Path") or ""
+        if file ~= "" then
+          out.clips[#out.clips + 1] = {
+            kind = kind,
+            track = t,
+            name = item:GetName(),
+            path = file,
+            start_frame = item:GetStart(),
+            end_frame = item:GetEnd(),
+            left_offset = item:GetLeftOffset(),
+          }
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- Rendering is asynchronous: the poll loop checks for completion.
+local pending_render = nil
+
+function actions.render_audio(params)
+  local p = project()
+  local tl = current_timeline()
+  local name = "clipflow_" .. tostring(os.time())
+  ensure_dir()
+  local codec = "LinearPCM"
+  local ok_codecs, codecs = pcall(function() return p:GetRenderCodecs("wav") end)
+  if ok_codecs and type(codecs) == "table" then
+    for _, v in pairs(codecs) do codec = v break end
+  end
+  if not p:SetCurrentRenderFormatAndCodec("wav", codec) then error("Resolve refused WAV render format") end
+  p:SetRenderSettings({
+    SelectAllFrames = true,
+    ExportVideo = false,
+    ExportAudio = true,
+    TargetDir = LIVE,
+    CustomName = name,
+    AudioSampleRate = 48000,
+    AudioBitDepth = 16,
+  })
+  local job = p:AddRenderJob()
+  if not job then error("Could not add a render job") end
+  if not p:StartRendering({ job }, false) then
+    p:DeleteRenderJob(job)
+    error("Rendering did not start")
+  end
+  pending_render = { job = job, file = path(name .. ".wav"), timeline = tl:GetName(), id = params._id, fps = fps_of(tl) }
+  return nil -- answered later by poll()
+end
+
+local function check_render()
+  if not pending_render then return nil end
+  local p = project()
+  if p:IsRenderingInProgress() then return nil end
+  local r = pending_render
+  pending_render = nil
+  pcall(function() p:DeleteRenderJob(r.job) end)
+  local f = io.open(r.file, "rb")
+  if not f then return r.id, nil, "Render finished but " .. r.file .. " was not found" end
+  f:close()
+  return r.id, { path = r.file, timeline = r.timeline, fps = r.fps }, nil
+end
+
+--- Media pool item for a timeline item, plus where it starts in the source.
+local function source_of(item)
+  local mpi = item:GetMediaPoolItem()
+  if not mpi then return nil end
+  return mpi, item:GetLeftOffset()
+end
+
+local function ensure_tracks(tl, kind, n)
+  while tl:GetTrackCount(kind) < n do
+    if kind == "audio" then tl:AddTrack("audio", "stereo") else tl:AddTrack("video") end
+  end
+end
+
+--- Append [a, b) of the source timeline (frames relative to its start) for
+--- one item to `dst` at record frame `rec`.
+local function append_piece(pool, item, kind, track, a, b, rec)
+  local mpi, left = source_of(item)
+  if not mpi then return false end
+  local s = item:GetStart()
+  local e = item:GetEnd()
+  local lo = math.max(a, s)
+  local hi = math.min(b, e)
+  if hi <= lo then return false end
+  local info = {
+    mediaPoolItem = mpi,
+    startFrame = left + (lo - s),
+    endFrame = left + (hi - s) - 1, -- inclusive
+    recordFrame = rec + (lo - a),
+    trackIndex = track,
+    mediaType = kind == "video" and 1 or 2,
+  }
+  local res = pool:AppendToTimeline({ info })
+  return res ~= nil and #res > 0
+end
+
+local function new_timeline(name, src)
+  local p = project()
+  local pool = p:GetMediaPool()
+  local tl = pool:CreateEmptyTimeline(name)
+  if not tl then error("Could not create timeline '" .. name .. "' (name already used?)") end
+  pcall(function() tl:SetSetting("timelineFrameRate", src:GetSetting("timelineFrameRate")) end)
+  p:SetCurrentTimeline(tl)
+  return tl, pool
+end
+
+--- Silence cuts → a new timeline with only the kept ranges.
+--- params.kept = { {start_s, end_s}, ... } relative to the timeline start.
+function actions.apply_cuts(params)
+  local src = current_timeline()
+  local fps = fps_of(src)
+  local s0 = src:GetStartFrame()
+  local name = params.name or (src:GetName() .. " · ClipFlow cuts")
+  local tracks = {}
+  for _, kind in ipairs({ "video", "audio" }) do
+    tracks[kind] = {}
+    for t = 1, src:GetTrackCount(kind) do tracks[kind][t] = src:GetItemListInTrack(kind, t) or {} end
+  end
+  local dst, pool = new_timeline(name, src)
+  ensure_tracks(dst, "video", #tracks.video)
+  ensure_tracks(dst, "audio", #tracks.audio)
+  local rec = dst:GetStartFrame()
+  local pieces, skipped = 0, 0
+  for _, range in ipairs(params.kept) do
+    local a = s0 + frames(range[1], fps)
+    local b = s0 + frames(range[2], fps)
+    if b > a then
+      for _, kind in ipairs({ "video", "audio" }) do
+        for t, items in ipairs(tracks[kind]) do
+          for _, item in ipairs(items) do
+            if item:GetEnd() > a and item:GetStart() < b then
+              if append_piece(pool, item, kind, t, a, b, rec) then pieces = pieces + 1 else skipped = skipped + 1 end
+            end
+          end
+        end
+      end
+      rec = rec + (b - a)
+    end
+  end
+  return { timeline = name, pieces = pieces, skipped = skipped }
+end
+
+--- Multicam decisions → a new timeline: chosen camera on V1, all audio kept.
+--- params.shots = { {start_s, end_s, track}, ... } (track = source video track)
+function actions.build_multicam(params)
+  local src = current_timeline()
+  local fps = fps_of(src)
+  local s0 = src:GetStartFrame()
+  local e0 = src:GetEndFrame()
+  local name = params.name or (src:GetName() .. " · ClipFlow multicam")
+  local video, audio = {}, {}
+  for t = 1, src:GetTrackCount("video") do video[t] = src:GetItemListInTrack("video", t) or {} end
+  for t = 1, src:GetTrackCount("audio") do audio[t] = src:GetItemListInTrack("audio", t) or {} end
+  local dst, pool = new_timeline(name, src)
+  ensure_tracks(dst, "audio", #audio)
+  local base = dst:GetStartFrame()
+  local pieces, missing = 0, 0
+  for _, shot in ipairs(params.shots) do
+    local a = s0 + frames(shot[1], fps)
+    local b = s0 + frames(shot[2], fps)
+    local found = false
+    for _, item in ipairs(video[shot[3]] or {}) do
+      if item:GetEnd() > a and item:GetStart() < b then
+        -- Same position as on the source timeline.
+        if append_piece(pool, item, "video", 1, a, b, base + (a - s0)) then
+          pieces = pieces + 1
+          found = true
+        end
+      end
+    end
+    if not found then missing = missing + 1 end
+  end
+  for t, items in ipairs(audio) do
+    for _, item in ipairs(items) do
+      if append_piece(pool, item, "audio", t, s0, e0, base) then pieces = pieces + 1 end
+    end
+  end
+  return { timeline = name, pieces = pieces, shots_without_media = missing }
+end
+
+--- A Fusion Title (Text+) in the media pool to use as the caption template.
+local function find_title_template(folder)
+  for _, clip in ipairs(folder:GetClipList() or {}) do
+    local t = clip:GetClipProperty("Type") or ""
+    if t:find("Fusion Title") or t:find("Title") then return clip end
+  end
+  for _, sub in ipairs(folder:GetSubFolderList() or {}) do
+    local found = find_title_template(sub)
+    if found then return found end
+  end
+  return nil
+end
+
+local function hex_rgb(h)
+  h = (h or "#FFFFFF"):gsub("#", "")
+  local function c(i) return (tonumber(h:sub(i, i + 1), 16) or 255) / 255 end
+  local a = #h >= 8 and c(7) or 1
+  return c(1), c(3), c(5), a
+end
+
+local function style_text(item, text, style, height)
+  local comp = item:GetFusionCompByIndex(1)
+  if not comp then return false end
+  local tools = comp:GetToolList(false, "TextPlus") or {}
+  local tool = tools[1]
+  if not tool then return false end
+  local function set(k, v) pcall(function() tool:SetInput(k, v) end) end
+  set("StyledText", text)
+  set("Font", style.font_family)
+  set("Style", style.bold and "Bold" or "Regular")
+  -- Text+ size is relative to frame height; ClipFlow sizes are pixels at 1080/1920.
+  local ref_h = style.aspect == "portrait" and 1920 or 1080
+  set("Size", (style.font_size / ref_h) * 1.15 * (ref_h / (height or ref_h)))
+  local r, g, b = hex_rgb(style.text_color)
+  set("Red1", r) set("Green1", g) set("Blue1", b)
+  if (style.outline_width or 0) > 0 and not style.box_color then
+    local orr, og, ob = hex_rgb(style.outline_color)
+    set("Enabled2", 1)
+    set("Red2", orr) set("Green2", og) set("Blue2", ob)
+    set("Thickness2", style.outline_width / 100)
+  end
+  if style.box_color then
+    local br, bg, bb, ba = hex_rgb(style.box_color)
+    set("Enabled4", 1)
+    set("Red4", br) set("Green4", bg) set("Blue4", bb) set("Alpha4", ba)
+  end
+  local y = 0.5
+  if style.position == "bottom" then y = (style.margin_percent or 7) / 100 + 0.04 end
+  if style.position == "top" then y = 1 - (style.margin_percent or 7) / 100 - 0.04 end
+  set("Center", { 0.5, y })
+  return true
+end
+
+--- Styled Text+ captions on a new video track of the current timeline.
+--- params.captions = { {start_s, end_s, text}, ... }, params.style = CaptionStyle
+function actions.add_captions(params)
+  local p = project()
+  local tl = current_timeline()
+  local pool = p:GetMediaPool()
+  local tpl = find_title_template(pool:GetRootFolder())
+  if not tpl then
+    error("Drag a Text+ title from Effects › Titles into the Media Pool once, then try again")
+  end
+  local fps = fps_of(tl)
+  local s0 = tl:GetStartFrame()
+  tl:AddTrack("video")
+  local track = tl:GetTrackCount("video")
+  local height = tonumber(tl:GetSetting("timelineResolutionHeight")) or 1080
+  local added, styled = 0, 0
+  for _, cap in ipairs(params.captions) do
+    local a = frames(cap[1], fps)
+    local b = math.max(a + 1, frames(cap[2], fps))
+    local res = pool:AppendToTimeline({ {
+      mediaPoolItem = tpl,
+      startFrame = 0,
+      endFrame = b - a - 1,
+      recordFrame = s0 + a,
+      trackIndex = track,
+      mediaType = 1,
+    } })
+    local item = res and res[1]
+    if item then
+      added = added + 1
+      -- ClipFlow sends the final text (uppercasing done there: Lua's upper() breaks diacritics).
+      if style_text(item, cap[3], params.style, height) then styled = styled + 1 end
+    end
+  end
+  return { track = track, added = added, styled = styled }
+end
+
+-- ------------------------------------------------------------------ loop
+
+local last_status = "Waiting for ClipFlow…"
+
+local function heartbeat()
+  local ok, info = pcall(function()
+    local tl = project():GetCurrentTimeline()
+    return { project = project():GetName(), timeline = tl and tl:GetName() or json.null }
+  end)
+  local hb = ok and info or {}
+  hb.time = os.time()
+  hb.version = VERSION
+  hb.busy = pending_render ~= nil
+  write_atomic(path("heartbeat.json"), json.encode(hb))
+end
+
+local function respond(id, result, err)
+  local body = { id = id, ok = err == nil, result = result, error = err }
+  write_atomic(path("response-" .. tostring(id) .. ".json"), json.encode(body))
+end
+
+--- One poll step; returns a short status line for the window.
+local function poll()
+  pcall(heartbeat)
+  local rid, rres, rerr = check_render()
+  if rid then
+    respond(rid, rres, rerr)
+    last_status = rerr and ("Render failed: " .. rerr) or "Timeline audio rendered"
+  end
+  local raw = read_file(path("request.json"))
+  if not raw then return last_status end
+  os.remove(path("request.json"))
+  local ok, req = pcall(json.decode, raw)
+  if not ok or type(req) ~= "table" or not req.id then return "Ignored a malformed request" end
+  local fn = actions[req.action]
+  if not fn then
+    respond(req.id, nil, "Unknown action " .. tostring(req.action))
+    return last_status
+  end
+  local params = req.params or {}
+  params._id = req.id
+  local ok2, result = pcall(fn, params)
+  if not ok2 then
+    respond(req.id, nil, tostring(result):gsub("^.-:%d+: ", ""))
+    last_status = "Error: " .. tostring(result)
+  elseif result ~= nil then
+    respond(req.id, result, nil)
+    last_status = "Done: " .. req.action
+  else
+    last_status = "Working: " .. req.action
+  end
+  return last_status
+end
+
+-- Exposed for tests (run outside Resolve with a mock).
+ClipFlowBridge = { json = json, actions = actions, poll = poll, LIVE = LIVE, set_resolve = function(r) resolve = r end }
+
+if CLIPFLOW_TEST then return ClipFlowBridge end
+
+ensure_dir()
+local ui = fu.UIManager
+local disp = bmd.UIDispatcher(ui)
+local win = disp:AddWindow({
+  ID = "ClipFlowWin",
+  WindowTitle = "ClipFlow",
+  Geometry = { 120, 120, 380, 150 },
+  ui:VGroup({
+    ui:Label({ ID = "Title", Text = "<b>ClipFlow is connected</b>", WordWrap = true }),
+    ui:Label({ ID = "Status", Text = last_status, WordWrap = true }),
+    ui:Label({ ID = "Hint", Text = "Keep this window open while you work in ClipFlow.", WordWrap = true }),
+    ui:Button({ ID = "Close", Text = "Disconnect" }),
+  }),
+})
+local items = win:GetItems()
+local timer = ui:Timer({ ID = "Poll", Interval = 400 })
+
+local function tick()
+  local ok, status = pcall(poll)
+  items.Status.Text = ok and status or ("Error: " .. tostring(status))
+end
+
+disp.On.Timeout = function(ev) tick() end
+function win.On.Poll.Timeout(ev) tick() end
+function win.On.Close.Clicked(ev) disp:ExitLoop() end
+function win.On.ClipFlowWin.Close(ev) disp:ExitLoop() end
+
+timer:Start()
+win:Show()
+disp:RunLoop()
+timer:Stop()
+win:Hide()
+os.remove(path("heartbeat.json"))

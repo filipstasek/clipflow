@@ -4,7 +4,10 @@ import type {
   AnalysisResult, Camera, ManualOverride, MulticamPlan, MulticamRules, SilenceParams, SilenceResult, SpeakerTurn, Transcript,
 } from "./types";
 
+export type Source = "file" | "resolve";
+
 export const silence = $state({
+  source: "file" as Source,
   path: null as string | null,
   taskId: null as number | null,
   analysis: null as AnalysisResult | null,
@@ -23,6 +26,7 @@ export const silence = $state({
 });
 
 export const transcribe = $state({
+  source: "file" as Source,
   path: null as string | null,
   language: "sk",
   modelId: null as string | null,
@@ -47,6 +51,8 @@ export const multicam = $state({
   masterAudio: null as string | null,
   /** Name of the editor timeline the setup came from. */
   source: null as string | null,
+  /** Cameras came from the live Resolve timeline (can build the edit there). */
+  live: false,
   taskId: null as number | null,
   turns: null as SpeakerTurn[] | null,
   duration: 0,

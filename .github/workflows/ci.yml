@@ -29,3 +29,12 @@ jobs:
         working-directory: ui
       - run: npm run check && npm run build
         working-directory: ui
+
+  resolve-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y luajit
+      - name: ClipFlow.lua against the mock Resolve API
+        working-directory: integrations/resolve
+        run: HOME=$(mktemp -d) luajit test/run.lua

@@ -140,6 +140,7 @@ pub fn resolve_scripts_dir() -> Option<PathBuf> {
 }
 
 pub const RESOLVE_SCRIPTS: &[(&str, &str)] = &[
+    ("ClipFlow.lua", include_str!("../../../integrations/resolve/ClipFlow.lua")),
     ("ClipFlow - Send Timeline.py", include_str!("../../../integrations/resolve/ClipFlow - Send Timeline.py")),
     ("ClipFlow - Import Result.py", include_str!("../../../integrations/resolve/ClipFlow - Import Result.py")),
 ];
@@ -395,6 +396,41 @@ fn walk_spine(
     }
 }
 
+// ---------------------------------------------------------------- Resolve live
+
+/// Convert the `timeline_info` answer of the Resolve script.
+pub fn from_resolve_live(v: &serde_json::Value) -> Result<ImportedTimeline> {
+    let fps = v["fps"].as_f64().filter(|f| *f > 0.0).ok_or_else(|| CoreError::Invalid("timeline has no frame rate".into()))?;
+    let start = v["start_frame"].as_f64().unwrap_or(0.0);
+    let clips: Vec<ImportedClip> = v["clips"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|c| {
+            Some(ImportedClip {
+                kind: if c["kind"].as_str()? == "video" { TrackKind::Video } else { TrackKind::Audio },
+                track: c["track"].as_u64()? as usize,
+                name: c["name"].as_str().unwrap_or("").to_string(),
+                path: PathBuf::from(c["path"].as_str()?),
+                record_start_s: (c["start_frame"].as_f64()? - start) / fps,
+                record_end_s: (c["end_frame"].as_f64()? - start) / fps,
+                source_in_s: c["left_offset"].as_f64().unwrap_or(0.0) / fps,
+                channel: None,
+            })
+        })
+        .collect();
+    let duration_s = v["end_frame"].as_f64().map(|e| (e - start) / fps).unwrap_or(0.0);
+    Ok(ImportedTimeline {
+        name: v["name"].as_str().unwrap_or("Timeline").to_string(),
+        format: "DaVinci Resolve (live)".into(),
+        rate: FrameRate::new((fps * 1000.0).round() as u32, 1000).normalized(),
+        duration_s,
+        clips,
+        warnings: Vec::new(),
+    })
+}
+
 // ---------------------------------------------------------------- suggestion
 
 /// Cameras from video tracks, microphones from audio tracks.
@@ -526,6 +562,24 @@ mod tests {
         assert_eq!(s.cameras.len(), 2);
         assert!((s.cameras[1].sync_offset_s - 5.0).abs() < 1e-9);
 
+    }
+
+    #[test]
+    fn reads_resolve_live_info() {
+        let v = serde_json::json!({
+            "name": "E42", "fps": 25.0, "start_frame": 86400, "end_frame": 87900,
+            "clips": [
+                {"kind": "video", "track": 1, "name": "wide.mp4", "path": "/m/wide.mp4", "start_frame": 86400, "end_frame": 87900, "left_offset": 50},
+                {"kind": "video", "track": 2, "name": "anna.mp4", "path": "/m/anna.mp4", "start_frame": 86400, "end_frame": 87900, "left_offset": 125},
+                {"kind": "audio", "track": 1, "name": "zoom.wav", "path": "/m/zoom.wav", "start_frame": 86413, "end_frame": 87900, "left_offset": 0}
+            ]
+        });
+        let t = from_resolve_live(&v).unwrap();
+        assert_eq!(t.duration_s, 60.0);
+        let s = suggest_multicam(t);
+        assert_eq!(s.cameras.len(), 2);
+        assert!((s.cameras[1].sync_offset_s - 5.0).abs() < 1e-9);
+        assert!((s.mics[0].offset_s + 0.52).abs() < 1e-9, "{}", s.mics[0].offset_s);
     }
 
     #[test]

@@ -5,7 +5,7 @@
   import { transcribe as s } from "../lib/session.svelte";
   import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
-  import FilePick from "../lib/components/FilePick.svelte";
+  import SourcePicker from "../lib/components/SourcePicker.svelte";
   import ProgressRow from "../lib/components/ProgressRow.svelte";
   import type { ModelStatus, Transcript } from "../lib/types";
 
@@ -26,12 +26,20 @@
     models = await call<ModelStatus[]>("list_models");
   });
 
+  const ready = $derived(s.source === "file" ? !!s.path : !!app.resolve);
+
   async function start() {
-    if (!s.path) return;
+    if (!ready) return;
     s.transcript = null;
     try {
+      let path = s.path;
+      if (s.source === "resolve") {
+        // Resolve renders the timeline mix; times are then timeline times.
+        s.taskId = await call<number>("start_resolve_audio");
+        path = (await app.wait(s.taskId)).result.path as string;
+      }
       s.taskId = await call<number>("start_transcription", {
-        req: { audio: { path: s.path }, language: s.language === "auto" ? null : s.language, model_id: chosen },
+        req: { audio: { path }, language: s.language === "auto" ? null : s.language, model_id: chosen },
       });
       const t = await app.wait(s.taskId);
       s.transcript = t.result as Transcript;
@@ -63,7 +71,7 @@
 
   <div class="card">
     <div class="grid" style="grid-template-columns: minmax(0,1fr) 170px 240px auto; align-items:end">
-      <label class="field">Media<FilePick bind:path={s.path} label="Choose a video or audio file" /></label>
+      <div class="field">Source<SourcePicker bind:source={s.source} bind:path={s.path} /></div>
       <label class="field">Language
         <select bind:value={s.language}>{#each languages as [code, name]}<option value={code}>{name}</option>{/each}</select>
       </label>
@@ -72,7 +80,7 @@
           {#each models as m}<option value={m.id} disabled={!m.installed}>{m.display_name}{m.installed ? "" : " — not downloaded"}{m.id === p.whisper_model ? " ★" : ""}</option>{/each}
         </select>
       </label>
-      <button class="btn primary" style="height:42px" disabled={!s.path || busy || !chosenInstalled || !app.system?.whisper_available} onclick={start}><Icon name="play" size={14} /> Transcribe</button>
+      <button class="btn primary" style="height:42px" disabled={!ready || busy || !chosenInstalled || !app.system?.whisper_available} onclick={start}><Icon name="play" size={14} /> Transcribe</button>
     </div>
     <div class="row wrap info">
       <span class="badge">{p.gpu_backend ? `${p.gpu_backend.toUpperCase()} with CPU fallback` : "CPU"}</span>
@@ -121,6 +129,7 @@
 
 <style>
   .info { margin-top: 12px; gap: 6px; }
+  .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-2); }
   .pad { padding: 14px 16px; margin: 0; border-bottom: 1px solid var(--border); }
   .segs { max-height: calc(100vh - 360px); overflow: auto; }
   .seg-row { display: flex; gap: 16px; padding: 9px 16px; border-bottom: 1px solid var(--border); align-items: baseline; }

@@ -69,6 +69,24 @@
     raf = requestAnimationFrame(step);
   }
 
+  let adding = $state(false);
+
+  /** Live link: styled Text+ clips on a new track of the open timeline. */
+  async function addToResolve() {
+    if (!s.style) return;
+    adding = true;
+    try {
+      const r = await call<{ added: number; styled: number; track: number }>("resolve_add_captions", {
+        captions: $state.snapshot(s.captions), style: $state.snapshot(s.style),
+      });
+      app.notify(`Added ${r.added} captions on V${r.track}${r.styled < r.added ? ` (${r.added - r.styled} without style)` : ""}`, "ok");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    } finally {
+      adding = false;
+    }
+  }
+
   async function exportAs(format: "srt" | "ass" | "fcpxml", toResolve = false) {
     if (!s.style || !s.captions.length) return;
     const base = transcribe.path ? fileStem(transcribe.path) : "captions";
@@ -204,7 +222,11 @@
         <div class="card">
           <div class="card-head"><h2>Export</h2></div>
           <div class="col">
-            <button class="btn primary" disabled={!s.captions.length} onclick={() => exportAs("fcpxml", true)}><Icon name="upload" size={15} /> Send to DaVinci Resolve</button>
+            {#if app.resolve}
+              <button class="btn primary" disabled={!s.captions.length || adding} onclick={addToResolve}><Icon name="cc" size={15} /> Add to “{app.resolve.timeline ?? "timeline"}” in Resolve</button>
+            {:else}
+              <button class="btn primary" disabled={!s.captions.length} onclick={() => exportAs("fcpxml", true)}><Icon name="upload" size={15} /> Send to DaVinci Resolve</button>
+            {/if}
             <button class="btn" disabled={!s.captions.length} onclick={() => exportAs("srt")}><Icon name="download" size={15} /> SRT — subtitle track (Resolve, Premiere)</button>
             <button class="btn" disabled={!s.captions.length} onclick={() => exportAs("ass")}><Icon name="download" size={15} /> ASS — full styling & highlight</button>
             <button class="btn ghost" disabled={!s.captions.length} onclick={() => exportAs("fcpxml")}><Icon name="download" size={15} /> Resolve titles (.fcpxml)…</button>

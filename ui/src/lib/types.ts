@@ -366,3 +366,11 @@ export interface BridgeStatus {
   resolve_scripts_dir: string | null;
   resolve_scripts_installed: boolean;
 }
+
+export interface ResolveStatus {
+  time: number;
+  project: string | null;
+  timeline: string | null;
+  version: string | null;
+  busy: boolean;
+}

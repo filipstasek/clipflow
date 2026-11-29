@@ -25,6 +25,7 @@ pub mod models;
 pub mod multicam;
 pub mod priority;
 pub mod profiles;
+pub mod resolve_live;
 pub mod resources;
 pub mod settings;
 pub mod silence;

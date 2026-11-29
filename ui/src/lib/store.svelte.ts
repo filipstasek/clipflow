@@ -1,5 +1,5 @@
 import { call, on } from "./api";
-import type { ResourceSnapshot, SystemInfo, TaskInfo } from "./types";
+import type { ResolveStatus, ResourceSnapshot, SystemInfo, TaskInfo } from "./types";
 
 type Waiter = { resolve: (t: TaskInfo) => void; reject: (e: Error) => void };
 
@@ -9,6 +9,8 @@ class AppStore {
   /** CPU history for the sparkline (last 60 s). */
   cpuHistory = $state<number[]>([]);
   tasks = $state<TaskInfo[]>([]);
+  /** Live link to DaVinci Resolve (null = script window not open). */
+  resolve = $state<ResolveStatus | null>(null);
   page = $state("overview");
   toast = $state<{ text: string; kind: "ok" | "err" | "info" } | null>(null);
   private waiters = new Map<number, Waiter[]>();
@@ -20,6 +22,8 @@ class AppStore {
     await on<TaskInfo>("task", (t) => this.upsert(t));
     // Hardware detection finishes after start-up; the backend pushes the result.
     await on<SystemInfo>("system", (s) => (this.system = s));
+    this.resolve = await call<ResolveStatus | null>("resolve_status");
+    await on<ResolveStatus | null>("resolve", (r) => (this.resolve = r));
     await on<ResourceSnapshot>("resources", (r) => {
       this.resources = r;
       this.cpuHistory = [...this.cpuHistory.slice(-59), r.process_cpu_percent];

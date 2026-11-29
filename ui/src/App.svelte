@@ -70,6 +70,10 @@
           <span class="muted small">{p.gpu_backend ? p.gpu_backend.toUpperCase() : "CPU"} · {p.cpu_thread_budget} threads</span>
         </button>
       {/if}
+      <div class="link" title={app.resolve ? `Connected to ${app.resolve.project ?? "Resolve"}` : "In Resolve: Workspace › Scripts › ClipFlow"}>
+        <span class="ldot" class:on={!!app.resolve}></span>
+        <span class="grow">{app.resolve ? `Resolve · ${app.resolve.timeline ?? "no timeline"}` : "Resolve not connected"}</span>
+      </div>
       {#if res}
         <div class="live">
           <span class="badge {pressureClass}"><span class="dot"></span>{res.pressure === "normal" ? "Memory OK" : title(res.pressure)}</span>
@@ -126,6 +130,9 @@
   .profile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; color: var(--text); }
   .profile:hover { border-color: var(--border-2); }
   .pname { font-weight: 500; }
+  .link { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ldot { width: 7px; height: 7px; border-radius: 50%; background: #4a4a4f; flex: none; }
+  .ldot.on { background: var(--ok); }
   .live { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
   main { overflow: auto; min-width: 0; position: relative; }
   .demo { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-2); background: var(--bg-2); border-bottom: 1px solid var(--border); padding: 8px 32px; }

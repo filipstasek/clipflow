@@ -16,6 +16,7 @@ use clipflow_core::benchmark::{self, BenchConfig};
 use clipflow_core::chunking::ChunkPlan;
 use clipflow_core::diarization::{self, MicActivityParams, SpeakerTurn};
 use clipflow_core::editor_import;
+use clipflow_core::resolve_live;
 use clipflow_core::captions;
 use clipflow_core::export::{self, ExportTarget, SourceMedia, Timeline};
 use clipflow_core::hardware::{self, HardwareInfo};
@@ -522,6 +523,96 @@ fn bridge_output_path(name: String, ext: String) -> Cmd<PathBuf> {
     Ok(dir.join(format!("{}_{stamp}.{ext}", safe.trim())))
 }
 
+// ---------------------------------------------------------------- Resolve live link
+
+/// Heartbeat of the ClipFlow window inside Resolve, if it is open.
+#[tauri::command]
+fn resolve_status() -> Option<resolve_live::Heartbeat> {
+    resolve_live::status()
+}
+
+fn resolve_call(action: &'static str, params: serde_json::Value, timeout: Duration) -> Cmd<serde_json::Value> {
+    resolve_live::call(action, params, timeout, &std::sync::atomic::AtomicBool::new(false)).map_err(err)
+}
+
+/// Cameras, microphones and offsets straight from the current Resolve timeline.
+#[tauri::command]
+async fn resolve_timeline() -> Cmd<editor_import::MulticamSuggestion> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let v = resolve_call("timeline_info", json!({}), Duration::from_secs(30))?;
+        editor_import::from_resolve_live(&v).map(editor_import::suggest_multicam).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Render the current timeline's audio in Resolve, then analyse it like a file.
+/// Times in the result are timeline times.
+#[tauri::command]
+fn start_resolve_audio(state: State<'_, Shared>) -> TaskId {
+    let s = state.inner().clone();
+    state.queue.submit(TaskSpec::new(TaskKind::AudioAnalysis, "Analyze Resolve timeline", move |ctx| {
+        ctx.progress(0.02, "Rendering timeline audio in Resolve");
+        let v = resolve_live::call("render_audio", json!({}), Duration::from_secs(4 * 3600), ctx.cancel_flag())?;
+        let path = PathBuf::from(v["path"].as_str().ok_or_else(|| CoreError::Invalid("Resolve returned no file".into()))?);
+        let audio = AudioRef { path: path.clone(), stream: 0, channel: None, offset_s: 0.0 };
+        let (key, env, info) = ensure_envelope(&s, ctx, &audio, 0.5, 0.5)?;
+        Ok(json!({
+            "envelope_key": key,
+            "duration_s": env.duration_s(),
+            "window_ms": env.window_ms,
+            "overview": env.overview(1600),
+            "media": info,
+            "timeline": v["timeline"],
+            "path": path,
+        }))
+    }))
+}
+
+/// Build a new, cut timeline in Resolve from accepted silence cuts.
+#[tauri::command]
+async fn resolve_apply_cuts(cuts: Vec<CutProposal>, duration_s: f64, name: Option<String>) -> Cmd<serde_json::Value> {
+    let kept: Vec<[f64; 2]> = silence::kept_ranges(duration_s, &cuts).into_iter().map(|(a, b)| [a, b]).collect();
+    tauri::async_runtime::spawn_blocking(move || resolve_call("apply_cuts", json!({ "kept": kept, "name": name }), Duration::from_secs(600)))
+        .await
+        .map_err(err)?
+}
+
+/// Styled Text+ captions on a new track of the current Resolve timeline.
+#[tauri::command]
+async fn resolve_add_captions(captions: Vec<captions::Caption>, style: captions::CaptionStyle) -> Cmd<serde_json::Value> {
+    let caps: Vec<serde_json::Value> = captions
+        .iter()
+        .map(|c| {
+            let text = c.lines.join("\n");
+            // Uppercase here: Lua's upper() mangles diacritics.
+            let text = if style.uppercase { text.to_uppercase() } else { text };
+            json!([c.start_s, c.end_s, text])
+        })
+        .collect();
+    tauri::async_runtime::spawn_blocking(move || resolve_call("add_captions", json!({ "captions": caps, "style": style }), Duration::from_secs(900)))
+        .await
+        .map_err(err)?
+}
+
+/// Build the multicam edit as a new Resolve timeline. Cameras must come from
+/// the live timeline (ids "v<track>").
+#[tauri::command]
+async fn resolve_build_multicam(shots: Vec<Shot>, name: Option<String>) -> Cmd<serde_json::Value> {
+    let mut list = Vec::with_capacity(shots.len());
+    for sh in &shots {
+        let track: usize = sh
+            .camera_id
+            .strip_prefix('v')
+            .and_then(|t| t.parse().ok())
+            .ok_or("Load the cameras from the Resolve timeline first (Use current timeline)")?;
+        list.push(json!([sh.start_s, sh.end_s, track]));
+    }
+    tauri::async_runtime::spawn_blocking(move || resolve_call("build_multicam", json!({ "shots": list, "name": name }), Duration::from_secs(600)))
+        .await
+        .map_err(err)?
+}
+
 // ---------------------------------------------------------------- proxies
 
 #[tauri::command]
@@ -635,6 +726,9 @@ pub fn run() {
                         (state.monitor.snapshot(&p), p.model_idle_unload_s)
                     };
                     let _ = handle.emit("resources", &snap);
+                    if tick % 2 == 0 {
+                        let _ = handle.emit("resolve", &resolve_live::status());
+                    }
                     if tick % 5 == 0 {
                         state.host.unload_if_idle(Duration::from_secs(idle));
                     }
@@ -676,6 +770,12 @@ pub fn run() {
             export_multicam,
             start_proxy,
             bridge_status,
+            resolve_status,
+            resolve_timeline,
+            start_resolve_audio,
+            resolve_apply_cuts,
+            resolve_add_captions,
+            resolve_build_multicam,
             caption_presets,
             build_captions,
             export_captions,
