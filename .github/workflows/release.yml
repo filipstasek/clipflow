@@ -49,7 +49,8 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            args: ""
+            # MSI cannot carry "-beta.N" versions; the .exe (NSIS) installer can.
+            args: "--bundles nsis"
             features: whisper
           - os: macos-latest            # Apple Silicon, Metal GPU backend
             target: aarch64-apple-darwin
