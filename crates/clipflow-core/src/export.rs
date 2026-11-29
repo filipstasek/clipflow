@@ -561,7 +561,7 @@ mod tests {
         let p = to_fcp7_xml(&t);
         well_formed(&p);
         assert!(p.contains("a&amp;b &lt;1&gt;.mp4") && p.contains("a%26b%20%3C1%3E.mp4"));
-        let srt = to_srt(&[Segment { start_s: 3661.5, end_s: 3662.0, text: "Ahoj".into(), confidence: None, speaker: Some("Anna".into()) }]);
+        let srt = to_srt(&[Segment { start_s: 3661.5, end_s: 3662.0, text: "Ahoj".into(), confidence: None, speaker: Some("Anna".into()), words: vec![] }]);
         assert_eq!(srt, "1\n01:01:01,500 --> 01:01:02,000\n[Anna] Ahoj\n\n");
     }
 }

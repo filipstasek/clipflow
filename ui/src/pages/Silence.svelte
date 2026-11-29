@@ -62,16 +62,18 @@
     for (const c of s.result.proposals) c.accepted = v;
   }
 
-  async function exportTo(target: ExportTarget) {
+  async function exportTo(target: ExportTarget, toResolve = false) {
     if (!s.result || !s.path) return;
     const ext = target === "premiere_pro" ? "xml" : "fcpxml";
     const base = fileName(s.path).replace(/\.[^.]+$/, "");
-    const output = await pickSave(`${base}_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
+    const output = toResolve
+      ? await call<string>("bridge_output_path", { name: `${base} cuts`, ext })
+      : await pickSave(`${base}_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
     if (!output) return;
     exporting = target;
     try {
       await call("export_silence", { req: { media: s.path, duration_s: s.result.duration_s, cuts: $state.snapshot(s.result.proposals), target, output } });
-      app.notify(`Exported ${fileName(output)} — import it in ${target === "premiere_pro" ? "Premiere Pro" : "DaVinci Resolve"}`, "ok");
+      app.notify(toResolve ? "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result" : `Exported ${fileName(output)} — import it in ${target === "premiere_pro" ? "Premiere Pro" : "DaVinci Resolve"}`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     } finally {
@@ -179,6 +181,7 @@
         <div class="card-head"><h2>Export</h2></div>
         <p class="muted small" style="margin-bottom:12px">Creates a timeline referencing your original media with the accepted cuts applied. Nothing is rendered.</p>
         <div class="col">
+          <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve", true)}><Icon name="send" size={15} /> Send to Resolve</button>
           <button class="btn" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("premiere_pro")}><Icon name="download" size={15} /> Premiere Pro (.xml)</button>
           <button class="btn" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve")}><Icon name="download" size={15} /> DaVinci Resolve (.fcpxml)</button>
         </div>

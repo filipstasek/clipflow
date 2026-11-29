@@ -98,6 +98,7 @@
         {#if t.chunks_resumed}<span class="badge">{t.chunks_resumed} chunks resumed</span>{/if}
         <input type="text" placeholder="Search…" bind:value={filter} style="width:180px" />
         <button class="btn sm" onclick={exportSrt}><Icon name="download" size={14} /> SRT</button>
+        <button class="btn sm primary" onclick={() => (app.page = "captions")}><Icon name="cc" size={14} /> Styled captions</button>
       </div>
       <div class="segs">
         {#each shown as seg}

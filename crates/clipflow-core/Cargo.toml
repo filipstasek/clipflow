@@ -23,6 +23,7 @@ crossbeam-channel.workspace = true
 parking_lot.workspace = true
 sha2.workspace = true
 directories.workspace = true
+roxmltree = "0.21"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 whisper-rs = { version = "0.16", optional = true }
 

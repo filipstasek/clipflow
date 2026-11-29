@@ -133,7 +133,7 @@ mod tests {
     use super::*;
 
     fn seg(a: f64, b: f64, t: &str) -> Segment {
-        Segment { start_s: a, end_s: b, text: t.into(), confidence: None, speaker: None }
+        Segment { start_s: a, end_s: b, text: t.into(), confidence: None, speaker: None, words: vec![] }
     }
 
     #[test]

@@ -8,6 +8,7 @@
   import Silence from "./pages/Silence.svelte";
   import Transcribe from "./pages/Transcribe.svelte";
   import Multicam from "./pages/Multicam.svelte";
+  import Captions from "./pages/Captions.svelte";
   import Tasks from "./pages/Tasks.svelte";
   import Models from "./pages/Models.svelte";
   import Benchmark from "./pages/Benchmark.svelte";
@@ -17,6 +18,7 @@
     { id: "overview", label: "Overview", icon: "gauge" },
     { id: "silence", label: "Silence cuts", icon: "scissors" },
     { id: "transcribe", label: "Transcription", icon: "text" },
+    { id: "captions", label: "Captions", icon: "cc" },
     { id: "multicam", label: "Multicam", icon: "camera" },
     { sep: "System" },
     { id: "tasks", label: "Tasks", icon: "list" },
@@ -88,6 +90,7 @@
     {:else if app.page === "overview"}<Overview />
     {:else if app.page === "silence"}<Silence />
     {:else if app.page === "transcribe"}<Transcribe />
+    {:else if app.page === "captions"}<Captions />
     {:else if app.page === "multicam"}<Multicam />
     {:else if app.page === "tasks"}<Tasks />
     {:else if app.page === "models"}<Models />

@@ -339,12 +339,15 @@ pub fn run(
                     |_, _| {},
                 )?;
                 let preview: String = t.segments.iter().take(3).map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+                let words: Vec<String> = t.segments.iter().flat_map(|s| s.words.iter()).take(6).map(|w| format!("{}@{:.2}", w.text, w.start_s)).collect();
+                let word_count: usize = t.segments.iter().map(|s| s.words.len()).sum();
                 StageResult {
                     audio_s: Some(limit),
                     notes: vec![
                         format!("backend {:?}, {} threads, {} segments", t.backend, params.threads_per_inference, t.segments.len()),
                         format!("inference speed {:.2}× realtime (measured)", t.speed_factor),
                         format!("sample: {}", preview.chars().take(160).collect::<String>()),
+                        format!("{word_count} timed words: {}", words.join(" ")),
                     ],
                     ..Default::default()
                 }

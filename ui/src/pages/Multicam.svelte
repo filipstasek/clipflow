@@ -1,13 +1,14 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, pickSave } from "../lib/api";
+  import { call, pickSave, pickTimeline } from "../lib/api";
   import { multicam as s } from "../lib/session.svelte";
   import { clock, duration, fileName, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import FilePick from "../lib/components/FilePick.svelte";
   import Slider from "../lib/components/Slider.svelte";
   import ProgressRow from "../lib/components/ProgressRow.svelte";
-  import type { Camera, ExportTarget, MulticamPlan, Shot, SpeakerTurn } from "../lib/types";
+  import type { BridgeStatus, Camera, ExportTarget, MulticamPlan, MulticamSuggestion, Shot, SpeakerTurn } from "../lib/types";
+  import { onMount } from "svelte";
 
   const COLORS = ["#7c5cff", "#22d3ee", "#f59e0b", "#34d399", "#f472b6", "#60a5fa"];
   const p = $derived(app.system!.params);
@@ -36,6 +37,29 @@
     ];
   }
 
+  let bridge = $state<BridgeStatus | null>(null);
+  onMount(async () => {
+    bridge = await call<BridgeStatus>("bridge_status");
+  });
+
+  async function loadTimeline(path: string | null) {
+    if (!path) return;
+    try {
+      const sug = await call<MulticamSuggestion>("import_editor_timeline", { path });
+      s.cameras = sug.cameras;
+      s.mics = sug.mics.map((m) => ({ speaker: m.speaker, path: m.path, channel: m.channel, offset_s: m.offset_s }));
+      s.source = sug.timeline.name;
+      s.duration = sug.timeline.duration_s;
+      s.turns = null;
+      s.plan = null;
+      s.overrides = [];
+      app.notify(`Loaded “${sug.timeline.name}”: ${sug.cameras.length} cameras, ${sug.mics.length} microphones`, "ok");
+      for (const w of sug.warnings) app.notify(w, "info");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    }
+  }
+
   function addCamera() {
     const n = s.cameras.length + 1;
     s.cameras.push({ id: `cam${Date.now()}`, name: `Camera ${n}`, media_path: "", role: { type: "closeup", speakers: [] }, sync_offset_s: 0 });
@@ -51,7 +75,7 @@
     if (!mics.length) return app.notify("Add at least one microphone file", "err");
     try {
       s.taskId = await call<number>("start_mic_diarization", {
-        mics: mics.map((m) => ({ speaker: m.speaker, audio: { path: m.path, channel: m.channel ?? null } })),
+        mics: mics.map((m) => ({ speaker: m.speaker, audio: { path: m.path, channel: m.channel ?? null }, offset_s: m.offset_s ?? 0 })),
       });
       const t = await app.wait(s.taskId);
       s.turns = t.result.turns as SpeakerTurn[];
@@ -106,17 +130,19 @@
     replanNow();
   }
 
-  async function exportTo(target: ExportTarget) {
+  async function exportTo(target: ExportTarget, toResolve = false) {
     if (!s.plan) return;
     if (s.cameras.some((c) => !c.media_path)) return app.notify("Every camera needs a media file before export", "err");
     const ext = target === "premiere_pro" ? "xml" : "fcpxml";
-    const out = await pickSave(`multicam_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
+    const out = toResolve
+      ? await call<string>("bridge_output_path", { name: `${s.source ?? "multicam"} ClipFlow`, ext })
+      : await pickSave(`multicam_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
     if (!out) return;
     try {
       await call("export_multicam", {
         req: { cameras: $state.snapshot(s.cameras), shots: $state.snapshot(s.plan.shots), master_audio: s.masterAudio, master_offset_s: 0, target, output: out },
       });
-      app.notify(`Exported ${fileName(out)}`, "ok");
+      app.notify(toResolve ? "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result" : `Exported ${fileName(out)}`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     }
@@ -145,6 +171,19 @@
       <p class="sub">Camera decisions from speaker activity — no video is decoded or rendered. The result is an edit list for your editor.</p>
     </div>
     {#if !p.live_multicam_preview}<span class="badge" title="Set by the Eco profile">Live preview off ({title(p.profile)})</span>{/if}
+  </div>
+
+  <div class="card editor">
+    <div class="eico"><Icon name="link" size={18} /></div>
+    <div class="grow">
+      <h2>{s.source ? `From your editor: ${s.source}` : "Start from your editor timeline"}</h2>
+      <p class="muted small">
+        Sync the cameras and microphones in Resolve or Premiere as usual. ClipFlow reads which file is on which track and the sync offsets — nothing to pick by hand.
+        {#if bridge?.latest}<br />Latest from Resolve: <b style="color:var(--text)">{fileName(bridge.latest)}</b>{bridge.latest_age_s != null ? ` · ${bridge.latest_age_s < 3600 ? Math.round(bridge.latest_age_s / 60) + " min ago" : "earlier"}` : ""}{/if}
+      </p>
+    </div>
+    <button class="btn primary" disabled={!bridge?.latest} title={bridge?.latest ? "" : "In Resolve: Workspace › Scripts › ClipFlow - Send Timeline"} onclick={() => loadTimeline(bridge!.latest)}><Icon name="download" size={15} /> Load from Resolve</button>
+    <button class="btn" onclick={async () => loadTimeline(await pickTimeline())}><Icon name="file" size={15} /> Open timeline XML…</button>
   </div>
 
   <div class="grid g2" style="align-items:start">
@@ -177,6 +216,7 @@
             <input type="text" bind:value={m.speaker} style="width:96px" />
             <div class="grow"><FilePick compact bind:path={m.path} label="Mic / recorder file" /></div>
             <input type="number" min="0" placeholder="ch" bind:value={m.channel} title="Channel (blank = mix)" style="width:60px" />
+            {#if m.offset_s}<span class="badge" title="Position on the editor timeline">{m.offset_s > 0 ? "+" : ""}{m.offset_s.toFixed(2)} s</span>{/if}
             <button class="btn sm icon ghost" title="Remove" onclick={() => s.mics.splice(i, 1)}><Icon name="trash" size={13} /></button>
           </div>
         {/each}
@@ -251,6 +291,7 @@
           {/each}
         </div>
         <div class="row" style="align-self:flex-end">
+          <button class="btn primary" onclick={() => exportTo("davinci_resolve", true)}><Icon name="send" size={15} /> Send to Resolve</button>
           <button class="btn" onclick={() => exportTo("premiere_pro")}><Icon name="download" size={15} /> Premiere Pro</button>
           <button class="btn" onclick={() => exportTo("davinci_resolve")}><Icon name="download" size={15} /> DaVinci Resolve</button>
         </div>
@@ -278,6 +319,9 @@
 </div>
 
 <style>
+  .editor { display: flex; align-items: center; gap: 14px; background: linear-gradient(90deg, rgba(124, 92, 255, 0.1), var(--panel) 60%); }
+  .eico { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; }
+  .editor h2 { margin-bottom: 3px; }
   .cam { display: flex; align-items: center; gap: 8px; }
   .swatch { width: 20px; height: 20px; border-radius: 6px; flex: none; display: grid; place-items: center; color: #0d0f13; }
   .swatch.sm { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }

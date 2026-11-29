@@ -50,6 +50,21 @@ impl ActivityEnvelope {
         self.db[a..b].iter().sum::<f32>() / (b - a) as f32
     }
 
+    /// Re-align a file's envelope to timeline time, where
+    /// `file_time = timeline_time + offset_s`. Missing audio becomes silence.
+    pub fn to_timeline(&self, offset_s: f64, timeline_s: f64) -> ActivityEnvelope {
+        let w = self.window_s();
+        let n = (timeline_s / w).ceil().max(0.0) as usize;
+        let shift = (offset_s / w).round() as i64;
+        let db = (0..n as i64)
+            .map(|j| {
+                let i = j + shift;
+                if i < 0 || i as usize >= self.db.len() { FLOOR_DB } else { self.db[i as usize] }
+            })
+            .collect();
+        ActivityEnvelope { sample_rate: self.sample_rate, window_ms: self.window_ms, db }
+    }
+
     /// Percentile of window levels (0–100), ignoring digital silence.
     pub fn percentile(&self, p: f32) -> f32 {
         let mut v: Vec<f32> = self.db.iter().copied().filter(|d| *d > FLOOR_DB + 1.0).collect();
@@ -453,6 +468,15 @@ mod tests {
         let r = detect(&env, &SilenceParams { min_silence_ms: 800, ..Default::default() });
         // A 1.2 s pause every 5.2 s → 10 pauses in 52 s.
         assert_eq!(r.proposals.len(), 10, "{:?}", r.proposals.len());
+    }
+
+    #[test]
+    fn to_timeline_shifts_and_pads() {
+        let e = ActivityEnvelope { sample_rate: 16000, window_ms: 100, db: vec![1.0, 2.0, 3.0, 4.0] };
+        // Clip starts 0.2 s into the file.
+        assert_eq!(e.to_timeline(0.2, 0.4).db, vec![3.0, 4.0, FLOOR_DB, FLOOR_DB]);
+        // File starts 0.1 s after the timeline.
+        assert_eq!(e.to_timeline(-0.1, 0.3).db, vec![FLOOR_DB, 1.0, 2.0]);
     }
 
     #[test]

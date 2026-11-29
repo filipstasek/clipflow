@@ -83,6 +83,7 @@ button { font: inherit; color: inherit; }
 }
 .btn:hover:not(:disabled) { background: #2a3140; border-color: #3b4456; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn svg { flex: none; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover:not(:disabled) { background: #8b6eff; border-color: #8b6eff; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }

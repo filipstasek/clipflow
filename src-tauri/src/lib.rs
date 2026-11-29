@@ -16,6 +16,8 @@ use std::time::Duration;
 use clipflow_core::benchmark::{self, BenchConfig};
 use clipflow_core::chunking::ChunkPlan;
 use clipflow_core::diarization::{self, MicActivityParams, SpeakerTurn};
+use clipflow_core::editor_import;
+use clipflow_core::captions;
 use clipflow_core::export::{self, ExportTarget, SourceMedia, Timeline};
 use clipflow_core::hardware::{self, HardwareInfo};
 use clipflow_core::media::{AudioSelect, MediaInfo};
@@ -342,6 +344,9 @@ fn delete_model(state: State<'_, Shared>, id: String) -> Cmd<()> {
 struct MicSource {
     speaker: String,
     audio: AudioRef,
+    /// `file_time = timeline_time + offset_s` (from an imported timeline).
+    #[serde(default)]
+    offset_s: f64,
 }
 
 #[tauri::command]
@@ -353,16 +358,18 @@ fn start_mic_diarization(state: State<'_, Shared>, mics: Vec<MicSource>, params:
     let params = params.unwrap_or_default();
     Ok(state.queue.submit(TaskSpec::new(TaskKind::Diarization, "Speaker activity (microphones)", move |ctx| {
         let n = mics.len() as f32;
-        let mut envs = Vec::new();
+        let mut raw = Vec::new();
         let mut duration: f64 = 0.0;
         // Sequential, one decoder at a time — bounded memory and CPU.
         for (i, m) in mics.iter().enumerate() {
             ctx.check()?;
             let (_, env, info) = ensure_envelope(&s, Some(ctx), &m.audio.path, m.audio.stream, m.audio.channel, i as f32 / n * 0.95, 0.95 / n)?;
-            duration = duration.max(info.duration_s);
-            envs.push((m.speaker.clone(), env));
+            duration = duration.max(info.duration_s - m.offset_s);
+            raw.push((m.speaker.clone(), env, m.offset_s));
         }
-        let refs: Vec<(String, &ActivityEnvelope)> = envs.iter().map(|(k, e)| (k.clone(), e.as_ref())).collect();
+        // Put every microphone on the timeline clock.
+        let envs: Vec<(String, ActivityEnvelope)> = raw.iter().map(|(k, e, off)| (k.clone(), e.to_timeline(*off, duration))).collect();
+        let refs: Vec<(String, &ActivityEnvelope)> = envs.iter().map(|(k, e)| (k.clone(), e)).collect();
         let turns = diarization::mic_activity(&refs, &params)?;
         let stats = diarization::speaker_stats(&turns);
         Ok(json!({ "turns": turns, "duration_s": duration, "stats": stats }))
@@ -416,6 +423,113 @@ async fn export_multicam(state: State<'_, Shared>, req: MulticamExport) -> Cmd<P
     })
     .await
     .map_err(err)?
+}
+
+// ---------------------------------------------------------------- captions
+
+#[derive(Serialize)]
+struct CaptionPresets {
+    presets: Vec<captions::Preset>,
+    fonts: Vec<&'static str>,
+}
+
+#[tauri::command]
+fn caption_presets() -> CaptionPresets {
+    CaptionPresets { presets: captions::presets(), fonts: captions::FONTS.to_vec() }
+}
+
+#[tauri::command]
+fn build_captions(segments: Vec<Segment>, layout: captions::CaptionLayout) -> Vec<captions::Caption> {
+    captions::build(&segments, &layout)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CaptionFormat {
+    Srt,
+    Ass,
+    Fcpxml,
+}
+
+#[derive(Deserialize)]
+struct CaptionExport {
+    captions: Vec<captions::Caption>,
+    style: captions::CaptionStyle,
+    format: CaptionFormat,
+    output: PathBuf,
+    /// Timeline frame rate for FCPXML (defaults to 25 fps).
+    fps_num: Option<u32>,
+    fps_den: Option<u32>,
+}
+
+#[tauri::command]
+fn export_captions(req: CaptionExport) -> Cmd<PathBuf> {
+    let body = match req.format {
+        CaptionFormat::Srt => captions::to_srt(&req.captions, &req.style),
+        CaptionFormat::Ass => captions::to_ass(&req.captions, &req.style),
+        CaptionFormat::Fcpxml => {
+            let rate = clipflow_core::timecode::FrameRate::new(req.fps_num.unwrap_or(25), req.fps_den.unwrap_or(1)).normalized();
+            captions::to_fcpxml_titles(&req.captions, &req.style, rate, "ClipFlow captions")
+        }
+    };
+    if let Some(d) = req.output.parent() {
+        std::fs::create_dir_all(d).map_err(err)?;
+    }
+    std::fs::write(&req.output, body).map_err(err)?;
+    Ok(req.output)
+}
+
+// ---------------------------------------------------------------- editor bridge
+
+#[derive(Serialize)]
+struct BridgeStatus {
+    inbox: PathBuf,
+    outbox: PathBuf,
+    latest: Option<PathBuf>,
+    latest_age_s: Option<u64>,
+    resolve_scripts_dir: Option<PathBuf>,
+    resolve_scripts_installed: bool,
+}
+
+#[tauri::command]
+fn bridge_status() -> BridgeStatus {
+    let latest = editor_import::latest_inbox_file();
+    let latest_age_s = latest
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).ok()?.modified().ok()?.elapsed().ok())
+        .map(|d| d.as_secs());
+    BridgeStatus {
+        inbox: editor_import::bridge_inbox(),
+        outbox: editor_import::bridge_outbox(),
+        latest,
+        latest_age_s,
+        resolve_scripts_dir: editor_import::resolve_scripts_dir(),
+        resolve_scripts_installed: editor_import::resolve_scripts_installed(),
+    }
+}
+
+#[tauri::command]
+fn install_resolve_scripts() -> Cmd<PathBuf> {
+    editor_import::install_resolve_scripts().map_err(err)
+}
+
+/// Read a timeline exported from Resolve (FCPXML) or Premiere (FCP7 XML) and
+/// suggest cameras, microphones and offsets.
+#[tauri::command]
+async fn import_editor_timeline(path: PathBuf) -> Cmd<editor_import::MulticamSuggestion> {
+    tauri::async_runtime::spawn_blocking(move || editor_import::read(&path).map(editor_import::suggest_multicam).map_err(err))
+        .await
+        .map_err(err)?
+}
+
+/// A path in the bridge outbox, picked up by "ClipFlow - Import Result" in Resolve.
+#[tauri::command]
+fn bridge_output_path(name: String, ext: String) -> Cmd<PathBuf> {
+    let dir = editor_import::bridge_outbox();
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' }).collect();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    Ok(dir.join(format!("{}_{stamp}.{ext}", safe.trim())))
 }
 
 // ---------------------------------------------------------------- proxies
@@ -571,6 +685,13 @@ pub fn run() {
             decide_multicam,
             export_multicam,
             start_proxy,
+            bridge_status,
+            caption_presets,
+            build_captions,
+            export_captions,
+            install_resolve_scripts,
+            import_editor_timeline,
+            bridge_output_path,
             start_benchmark,
             list_benchmarks,
         ])

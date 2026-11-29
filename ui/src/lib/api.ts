@@ -27,6 +27,12 @@ export async function pickMedia(title = "Choose media"): Promise<string | null> 
   return typeof r === "string" ? r : null;
 }
 
+export async function pickTimeline(): Promise<string | null> {
+  if (!isTauri) return "D:/Podcast/E042/Podcast E42.fcpxml";
+  const r = await open({ title: "Timeline exported from Resolve (FCPXML) or Premiere (XML)", multiple: false, filters: [{ name: "Editor timeline", extensions: ["fcpxml", "xml"] }] });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickSave(defaultPath: string, ext: string, label: string): Promise<string | null> {
   if (!isTauri) return mockSave(defaultPath);
   return save({ defaultPath, filters: [{ name: label, extensions: [ext] }] });

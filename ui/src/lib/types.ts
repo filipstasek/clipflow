@@ -193,6 +193,7 @@ export interface Segment {
   text: string;
   confidence: number | null;
   speaker: string | null;
+  words?: Word[];
 }
 
 export interface Transcript {
@@ -287,3 +288,81 @@ export interface BenchReport {
 }
 
 export type ExportTarget = "premiere_pro" | "davinci_resolve";
+
+export interface Word {
+  start_s: number;
+  end_s: number;
+  text: string;
+  probability: number;
+}
+
+export interface CaptionStyle {
+  font_family: string;
+  font_size: number;
+  bold: boolean;
+  uppercase: boolean;
+  text_color: string;
+  highlight_color: string | null;
+  outline_color: string;
+  outline_width: number;
+  shadow: number;
+  box_color: string | null;
+  position: "top" | "middle" | "bottom";
+  margin_percent: number;
+  aspect: "landscape" | "portrait";
+}
+
+export interface CaptionLayout {
+  max_chars_per_line: number;
+  max_lines: number;
+  max_words: number | null;
+  min_duration_s: number;
+  max_duration_s: number;
+  max_cps: number;
+  pause_break_s: number;
+  min_gap_s: number;
+  keep_short_words_together: boolean;
+}
+
+export interface CaptionPreset {
+  id: string;
+  name: string;
+  description: string;
+  style: CaptionStyle;
+  layout: CaptionLayout;
+}
+
+export interface Caption {
+  start_s: number;
+  end_s: number;
+  lines: string[];
+  words: { start_s: number; end_s: number; text: string; line: number }[];
+  speaker: string | null;
+}
+
+export interface ImportedClip {
+  kind: "video" | "audio";
+  track: number;
+  name: string;
+  path: string;
+  record_start_s: number;
+  record_end_s: number;
+  source_in_s: number;
+  channel: number | null;
+}
+
+export interface MulticamSuggestion {
+  timeline: { name: string; format: string; duration_s: number; clips: ImportedClip[]; warnings: string[] };
+  cameras: Camera[];
+  mics: { speaker: string; path: string; channel: number | null; offset_s: number; track: number }[];
+  warnings: string[];
+}
+
+export interface BridgeStatus {
+  inbox: string;
+  outbox: string;
+  latest: string | null;
+  latest_age_s: number | null;
+  resolve_scripts_dir: string | null;
+  resolve_scripts_installed: boolean;
+}

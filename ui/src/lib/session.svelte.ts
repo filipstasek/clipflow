@@ -1,5 +1,6 @@
 // Per-page working state that survives navigating between pages.
 import type {
+  Caption, CaptionLayout, CaptionStyle,
   AnalysisResult, Camera, ManualOverride, MulticamPlan, MulticamRules, SilenceParams, SilenceResult, SpeakerTurn, Transcript,
 } from "./types";
 
@@ -33,6 +34,8 @@ export interface MicRow {
   speaker: string;
   path: string | null;
   channel: number | null;
+  /** file_time = timeline_time + offset (from an imported editor timeline) */
+  offset_s?: number;
 }
 
 export const multicam = $state({
@@ -42,6 +45,8 @@ export const multicam = $state({
     { speaker: "Boris", path: null, channel: null },
   ] as MicRow[],
   masterAudio: null as string | null,
+  /** Name of the editor timeline the setup came from. */
+  source: null as string | null,
   taskId: null as number | null,
   turns: null as SpeakerTurn[] | null,
   duration: 0,
@@ -58,4 +63,11 @@ export const multicam = $state({
     max_closeup_s: 25,
     wide_insert_s: 3,
   } as MulticamRules & { max_closeup_s: number },
+});
+
+export const captions = $state({
+  presetId: "reels_bold",
+  style: null as CaptionStyle | null,
+  layout: null as CaptionLayout | null,
+  captions: [] as Caption[],
 });

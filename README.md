@@ -5,9 +5,11 @@ ClipFlow finds silences, transcribes speech (Slovak first), works out who is spe
 
 ![Overview](docs/screenshots/1-overview.png)
 
-| Silence cuts | Multicam decisions |
+| Silence cuts | Multicam from a Resolve timeline |
 |---|---|
-| ![Silence](docs/screenshots/2-silence.png) | ![Multicam](docs/screenshots/4-multicam.png) |
+| ![Silence](docs/screenshots/2-silence.png) | ![Multicam](docs/screenshots/11-multicam-from-resolve.png) |
+| **Captions — Reels style** | **Captions — YouTube style** |
+| ![Reels](docs/screenshots/9-captions-reels.png) | ![YouTube](docs/screenshots/10-captions-youtube.png) |
 
 > Screenshots above come from the browser preview (simulated reference laptop). `docs/screenshots/0-real-app-linux.png` is the real desktop app detecting real hardware.
 
@@ -36,6 +38,10 @@ ClipFlow finds silences, transcribes speech (Slovak first), works out who is spe
 | Export: Premiere Pro (FCP7 XML), DaVinci Resolve (FCPXML 1.9), frame-accurate | ✅ |
 | Proxy generation (on demand, profile resolution) | ✅ (backend; UI hook next phase) |
 | Benchmarks (CLI + in-app, incl. UI frame-gap measurement) | ✅ |
+| **Editor timelines in**: Resolve FCPXML / Premiere FCP7 XML → cameras, mics, sync offsets (no file picking) | ✅ |
+| **Resolve bridge scripts** (free version): Send Timeline / Import Result | ✅ (needs testing in Resolve) |
+| **Styled captions**: word timing, Reels/YouTube presets, Slovak line rules → SRT, ASS, Resolve titles | ✅ |
+| Installers: Windows `.exe`/`.msi`, macOS `.dmg` (GitHub Releases on tag `v*`) | ✅ workflow (unsigned) |
 
 ## Repository layout
 
@@ -81,6 +87,15 @@ cargo test -p clipflow-core
 ### FFmpeg
 
 ClipFlow looks for FFmpeg in this order: path set in Settings → `CLIPFLOW_FFMPEG` → next to the executable (bundled sidecar) → `PATH`. To bundle it, place `ffmpeg`/`ffprobe` binaries (LGPL build) in `src-tauri/binaries/` named with the target triple and list them under `bundle.externalBin` in `tauri.conf.json`.
+
+## Installing
+
+Push a tag (`git tag v0.2.0 && git push --tags`) and the *Release* workflow builds a draft GitHub Release with `ClipFlow_*_x64-setup.exe` (Windows), `ClipFlow_*_aarch64.dmg` (Apple Silicon, Metal) and `ClipFlow_*_x64.dmg` (Intel Mac). Installers are unsigned: Windows shows SmartScreen ("More info → Run anyway"), macOS needs right-click → Open the first time.
+
+## Editor workflow
+
+- **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*. In Resolve: *Workspace → Scripts → ClipFlow - Send Timeline*, then *Load from Resolve* in ClipFlow. Results go back with *Send to Resolve* + *ClipFlow - Import Result* (always a new timeline). See [integrations/resolve](integrations/resolve/README.md).
+- **Premiere Pro:** *File → Export → Final Cut Pro XML* → *Open timeline XML…* in ClipFlow; import results with *File → Import*; captions as an SRT caption track.
 
 ## Benchmarking
 

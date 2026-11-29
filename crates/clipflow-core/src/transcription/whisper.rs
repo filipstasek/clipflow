@@ -6,7 +6,7 @@ use std::sync::{Arc, Once};
 
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
-use super::{EngineFactory, Segment, TranscribeOptions, TranscriptionEngine};
+use super::{EngineFactory, Segment, TranscribeOptions, TranscriptionEngine, Word};
 use crate::hardware::InferenceBackend;
 use crate::{CoreError, Result};
 
@@ -41,7 +41,8 @@ impl EngineFactory for WhisperFactory {
             }
         })?;
         let state = ctx.create_state().map_err(|e| CoreError::Model(e.to_string()))?;
-        Ok(Box::new(WhisperEngine { _ctx: ctx, state, backend }))
+        let eot = ctx.token_eot();
+        Ok(Box::new(WhisperEngine { _ctx: ctx, state, backend, eot }))
     }
 }
 
@@ -50,6 +51,8 @@ pub struct WhisperEngine {
     _ctx: WhisperContext,
     state: WhisperState,
     backend: InferenceBackend,
+    /// Token ids ≥ this are special (timestamps, language, …).
+    eot: i32,
 }
 
 impl TranscriptionEngine for WhisperEngine {
@@ -70,6 +73,8 @@ impl TranscriptionEngine for WhisperEngine {
         p.set_print_realtime(false);
         p.set_print_timestamps(false);
         p.set_suppress_blank(true);
+        // Per-token timing → word timestamps for captions.
+        p.set_token_timestamps(true);
         if let Some(prompt) = &opts.initial_prompt {
             p.set_initial_prompt(prompt);
         }
@@ -102,12 +107,43 @@ impl TranscriptionEngine for WhisperEngine {
             let n = seg.n_tokens();
             let mut psum = 0.0f32;
             let mut pc = 0;
+            // Tokens → words. A token starting with a space begins a new word;
+            // bytes are joined before decoding so split UTF-8 (ľ, š, ô) survives.
+            let mut words: Vec<Word> = Vec::new();
+            let mut cur: Option<(Vec<u8>, f64, f64, f32, u32)> = None;
+            let flush = |cur: &mut Option<(Vec<u8>, f64, f64, f32, u32)>, words: &mut Vec<Word>| {
+                if let Some((bytes, s0, s1, p, k)) = cur.take() {
+                    let text = String::from_utf8_lossy(&bytes).trim().to_string();
+                    if !text.is_empty() {
+                        words.push(Word { start_s: s0, end_s: s1.max(s0), text, probability: p / k.max(1) as f32 });
+                    }
+                }
+            };
             for i in 0..n {
-                if let Some(t) = seg.get_token(i) {
-                    psum += t.token_probability();
-                    pc += 1;
+                let Some(t) = seg.get_token(i) else { continue };
+                let data = t.token_data();
+                if data.id >= self.eot {
+                    continue;
+                }
+                psum += t.token_probability();
+                pc += 1;
+                let Ok(bytes) = t.to_bytes() else { continue };
+                let (t0, t1) = (data.t0 as f64 / 100.0, data.t1 as f64 / 100.0);
+                let starts_word = bytes.first() == Some(&b' ');
+                match cur.as_mut() {
+                    Some((b, _, e, p, k)) if !starts_word => {
+                        b.extend_from_slice(bytes);
+                        *e = t1;
+                        *p += data.p;
+                        *k += 1;
+                    }
+                    _ => {
+                        flush(&mut cur, &mut words);
+                        cur = Some((bytes.to_vec(), t0, t1, data.p, 1));
+                    }
                 }
             }
+            flush(&mut cur, &mut words);
             out.push(Segment {
                 // whisper timestamps are in 10 ms units
                 start_s: seg.start_timestamp() as f64 / 100.0,
@@ -115,6 +151,7 @@ impl TranscriptionEngine for WhisperEngine {
                 text,
                 confidence: (pc > 0).then(|| psum / pc as f32),
                 speaker: None,
+                words,
             });
         }
         Ok(out)

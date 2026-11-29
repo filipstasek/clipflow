@@ -13,10 +13,12 @@
 
 pub mod benchmark;
 pub mod cache;
+pub mod captions;
 pub mod chunking;
 pub mod diarization;
 pub mod error;
 pub mod export;
+pub mod editor_import;
 pub mod hardware;
 pub mod media;
 pub mod models;

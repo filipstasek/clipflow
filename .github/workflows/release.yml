@@ -1,0 +1,63 @@
+name: Release
+
+# Push a tag like `v0.2.0` (or run manually) to build installers:
+#   Windows: NSIS .exe + .msi   ·   macOS: .dmg for Apple Silicon and Intel
+# Installers are unsigned for now: Windows shows a SmartScreen warning,
+# macOS needs right-click → Open the first time.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: ""
+            features: whisper
+          - os: macos-latest            # Apple Silicon, Metal GPU backend
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin"
+            features: whisper-metal
+          - os: macos-13                # Intel Mac, CPU
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin"
+            features: whisper
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install UI dependencies
+        run: npm ci
+        working-directory: ui
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: src-tauri
+          tauriScript: npx --prefix ../ui tauri
+          args: ${{ matrix.args }} --features ${{ matrix.features }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}
+          releaseName: ClipFlow ${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}
+          releaseBody: |
+            Download the installer for your system below.
+            - Windows: `ClipFlow_*_x64-setup.exe`
+            - Mac (M1/M2/M3/M4): `ClipFlow_*_aarch64.dmg`
+            - Mac (Intel): `ClipFlow_*_x64.dmg`
+            FFmpeg must be installed (or placed next to the app) until it is bundled.
+          releaseDraft: true
+          prerelease: true

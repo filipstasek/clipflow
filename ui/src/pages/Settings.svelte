@@ -3,7 +3,21 @@
   import { call, pickFolder } from "../lib/api";
   import { bytes, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
-  import type { AppSettings, GpuPolicy, SystemInfo } from "../lib/types";
+  import type { AppSettings, BridgeStatus, GpuPolicy, SystemInfo } from "../lib/types";
+  import { onMount } from "svelte";
+
+  let bridge = $state<BridgeStatus | null>(null);
+  onMount(async () => (bridge = await call<BridgeStatus>("bridge_status")));
+
+  async function installScripts() {
+    try {
+      const dir = await call<string>("install_resolve_scripts");
+      bridge = await call<BridgeStatus>("bridge_status");
+      app.notify(`Installed into ${dir} — restart Resolve once`, "ok");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    }
+  }
 
   const sys = $derived(app.system!);
   const p = $derived(sys.params);
@@ -108,6 +122,22 @@
       </div>
 
       <div class="card">
+        <div class="card-head"><h2>Editor integration</h2></div>
+        <div class="col">
+          <div class="integ">
+            <div class="row"><b class="grow">DaVinci Resolve</b>{#if bridge?.resolve_scripts_installed}<span class="badge ok"><Icon name="check" size={12} />Scripts installed</span>{:else}<span class="badge">Not installed</span>{/if}</div>
+            <p class="small muted">Works with the free version: in Resolve use <b>Workspace › Scripts › ClipFlow - Send Timeline</b> and <b>ClipFlow - Import Result</b>.</p>
+            <button class="btn sm" style="align-self:flex-start" onclick={installScripts}><Icon name="download" size={13} /> {bridge?.resolve_scripts_installed ? "Reinstall" : "Install"} Resolve scripts</button>
+          </div>
+          <div class="integ">
+            <b>Premiere Pro</b>
+            <p class="small muted"><b>File › Export › Final Cut Pro XML</b>, open it on the Multicam page. Bring results back with <b>File › Import</b>. Captions: import the SRT as a caption track.</p>
+          </div>
+          {#if bridge}<p class="muted small mono">Bridge folder: {bridge.inbox.replace(/[\\/]inbox$/, "")}</p>{/if}
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-head"><h2>Tools & storage</h2></div>
         <div class="col">
           <label class="field">FFmpeg executable (blank = bundled / PATH)
@@ -135,4 +165,5 @@
   .form { display: grid; grid-template-columns: 1fr auto; gap: 14px 16px; align-items: center; }
   .form > .lab { display: flex; flex-direction: column; font-size: 13px; }
   .form select { width: 170px; }
+  .integ { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 </style>

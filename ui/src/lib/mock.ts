@@ -203,7 +203,7 @@ function detect(p: SilenceParams): SilenceResult {
   return { duration_s: DUR, threshold_db: th, noise_floor_db: floor, speech_level_db: speech, proposals, total_cut_s: proposals.reduce((x, c) => x + c.end_s - c.start_s, 0), breaths_kept: breaths };
 }
 
-function turns(): SpeakerTurn[] {
+function turns(names: string[] = ["Anna", "Boris"]): SpeakerTurn[] {
   const out: SpeakerTurn[] = [];
   let t = 0;
   let i = 0;
@@ -212,8 +212,9 @@ function turns(): SpeakerTurn[] {
   while (t < DUR) {
     const len = 0.6 + rnd() * 18;
     const overlap = rnd() < 0.05;
-    const who = i % 2 === 0 ? "Anna" : "Boris";
-    out.push({ start_s: t, end_s: Math.min(DUR, t + len), speaker: who, confidence: overlap ? 0.3 : 0.55 + rnd() * 0.45, overlap_with: overlap ? [who === "Anna" ? "Boris" : "Anna"] : [], manual: false });
+    const who = names[i % names.length];
+    const other = names[(i + 1) % names.length];
+    out.push({ start_s: t, end_s: Math.min(DUR, t + len), speaker: who, confidence: overlap ? 0.3 : 0.55 + rnd() * 0.45, overlap_with: overlap && other !== who ? [other] : [], manual: false });
     t += len + rnd() * 0.4;
     i++;
   }
@@ -312,7 +313,12 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return a.output;
       case "start_transcription":
         return submit("transcription", `Transcribe · ${a.req.audio.path.split("/").pop()}`, 4000, () => ({
-          segments: segs.map((text, i) => ({ start_s: i * 6.2, end_s: i * 6.2 + 5.6, text, confidence: 0.82 + (i % 3) * 0.05, speaker: null })),
+          segments: segs.map((text, i) => {
+            const ws = text.split(" ");
+            const step = 5.6 / ws.length;
+            return { start_s: i * 6.2, end_s: i * 6.2 + 5.6, text, confidence: 0.82 + (i % 3) * 0.05, speaker: null,
+              words: ws.map((w, k) => ({ start_s: i * 6.2 + k * step, end_s: i * 6.2 + (k + 0.85) * step, text: w, probability: 0.9 })) };
+          }),
           language: "sk", model: "small-q5_1", backend: "cuda", chunks_total: 86, chunks_skipped_silent: 3, chunks_resumed: 0, audio_s: DUR, inference_s: 0, speed_factor: 0,
         }), "Transcribing");
       case "list_models":
@@ -328,7 +334,7 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         models.find((x) => x.id === a.id)!.installed = false;
         return null;
       case "start_mic_diarization": {
-        const ts = turns();
+        const ts = turns(a.mics.map((m: any) => m.speaker));
         return submit("diarization", "Speaker activity (microphones)", 2500, () => ({ turns: ts, duration_s: DUR, stats: [["Anna", 1180], ["Boris", 1103]] }), "Analyzing microphones");
       }
       case "start_sync_analysis":
@@ -343,6 +349,32 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return [];
       case "resources":
         return null;
+      case "caption_presets":
+        return { presets: captionPresets(), fonts: ["Montserrat", "Poppins", "Inter", "Bebas Neue", "Roboto", "Open Sans", "Anton", "Lato"] };
+      case "build_captions":
+        return buildCaptions(a.segments, a.layout);
+      case "export_captions":
+        return a.req.output;
+      case "bridge_status":
+        return { inbox: "C:/Users/demo/ClipFlow/bridge/inbox", outbox: "C:/Users/demo/ClipFlow/bridge/outbox", latest: "C:/Users/demo/ClipFlow/bridge/inbox/Podcast E42_1795950000.fcpxml", latest_age_s: 240, resolve_scripts_dir: "C:/Users/demo/AppData/Roaming/Blackmagic Design/DaVinci Resolve/Support/Fusion/Scripts/Edit", resolve_scripts_installed: true };
+      case "install_resolve_scripts":
+        return "C:/Users/demo/AppData/Roaming/Blackmagic Design/DaVinci Resolve/Support/Fusion/Scripts/Edit";
+      case "bridge_output_path":
+        return `C:/Users/demo/ClipFlow/bridge/outbox/${a.name}.${a.ext}`;
+      case "import_editor_timeline":
+        return {
+          timeline: { name: "Podcast E42", format: "FCPXML (DaVinci Resolve)", duration_s: DUR, clips: [], warnings: [] },
+          cameras: [
+            { id: "v1", name: "V1 · cam_wide.mp4", media_path: "D:/Podcast/E042/cam_wide.mp4", role: { type: "wide" }, sync_offset_s: 0 },
+            { id: "v2", name: "V2 · cam_anna.mp4", media_path: "D:/Podcast/E042/cam_anna.mp4", role: { type: "closeup", speakers: ["Speaker 1"] }, sync_offset_s: 3.12 },
+            { id: "v3", name: "V3 · cam_boris.mp4", media_path: "D:/Podcast/E042/cam_boris.mp4", role: { type: "closeup", speakers: ["Speaker 2"] }, sync_offset_s: -1.48 },
+          ],
+          mics: [
+            { speaker: "Speaker 1", path: "D:/Podcast/E042/zoom_h6.wav", channel: 0, offset_s: 0.52, track: 1 },
+            { speaker: "Speaker 2", path: "D:/Podcast/E042/zoom_h6.wav", channel: 1, offset_s: 0.52, track: 2 },
+          ],
+          warnings: [],
+        };
     }
     throw new Error(`demo backend: unknown command ${cmd}`);
   })();
@@ -364,4 +396,78 @@ if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
       pressure: "normal",
     });
   }, 1000);
+}
+
+// ---------------------------------------------------------------- captions (demo port)
+
+function captionPresets() {
+  const base = { bold: false, uppercase: false, text_color: "#FFFFFF", highlight_color: null, outline_color: "#000000", outline_width: 2, shadow: 1, box_color: null, position: "bottom", margin_percent: 7, aspect: "landscape" };
+  const yt = { max_chars_per_line: 42, max_lines: 2, max_words: null, min_duration_s: 1, max_duration_s: 6, max_cps: 17, pause_break_s: 0.7, min_gap_s: 0.08, keep_short_words_together: true };
+  const reels = { ...yt, max_chars_per_line: 18, max_lines: 1, max_words: 3, min_duration_s: 0.4, max_duration_s: 2.5, max_cps: 25, pause_break_s: 0.4 };
+  return [
+    { id: "reels_bold", name: "Reels · Bold", description: "Big uppercase words, spoken word highlighted in yellow.", style: { ...base, font_family: "Montserrat", font_size: 86, bold: true, uppercase: true, highlight_color: "#FFE14D", outline_width: 6, shadow: 0, position: "middle", margin_percent: 0, aspect: "portrait" }, layout: reels },
+    { id: "reels_box", name: "Reels · Box", description: "Two short lines on a dark box, highlight in green.", style: { ...base, font_family: "Poppins", font_size: 64, bold: true, highlight_color: "#4ADE80", outline_width: 0, shadow: 0, box_color: "#000000B3", margin_percent: 22, aspect: "portrait" }, layout: { ...reels, max_chars_per_line: 22, max_lines: 2, max_words: 6 } },
+    { id: "reels_one_word", name: "Reels · One word", description: "One word at a time, condensed display font.", style: { ...base, font_family: "Bebas Neue", font_size: 140, uppercase: true, outline_width: 5, shadow: 2, position: "middle", margin_percent: 0, aspect: "portrait" }, layout: { ...reels, max_words: 1, max_chars_per_line: 14 } },
+    { id: "youtube_classic", name: "YouTube · Classic", description: "Two lines at the bottom, outline and soft shadow.", style: { ...base, font_family: "Inter", font_size: 46 }, layout: yt },
+    { id: "youtube_box", name: "YouTube · Box", description: "Broadcast-style captions on a translucent box.", style: { ...base, font_family: "Roboto", font_size: 44, outline_width: 0, shadow: 0, box_color: "#000000A6" }, layout: yt },
+    { id: "podcast_minimal", name: "Podcast · Minimal", description: "Single calm line, ideal for long interviews.", style: { ...base, font_family: "Open Sans", font_size: 40, text_color: "#F1F1F1", outline_width: 1.5 }, layout: { ...yt, max_lines: 1, max_chars_per_line: 48 } },
+  ];
+}
+
+const ONE = new Set(["v", "s", "z", "k", "a", "i", "o", "u", "V", "S", "Z", "K", "A", "I", "O", "U"]);
+function buildCaptions(segments: any[], l: any) {
+  const words = segments.flatMap((s) => s.words ?? []);
+  const units: any[][] = [];
+  let pend: any[] = [];
+  for (const w of words) {
+    pend.push(w);
+    if (!(l.keep_short_words_together && ONE.has(w.text))) { units.push(pend); pend = []; }
+  }
+  if (pend.length) units.push(pend);
+  const txt = (u: any[]) => u.map((w) => w.text).join(" ");
+  const caps: any[] = [];
+  let cur: any[][] = [];
+  const flush = () => {
+    if (!cur.length) return;
+    const all = cur.map(txt).join(" ");
+    let lines = [all];
+    let split = cur.length;
+    if (all.length > l.max_chars_per_line && l.max_lines > 1) {
+      let best = 1e9;
+      for (let k = 1; k < cur.length; k++) {
+        const a = cur.slice(0, k).map(txt).join(" "), b = cur.slice(k).map(txt).join(" ");
+        if (a.length <= l.max_chars_per_line && b.length <= l.max_chars_per_line && Math.abs(a.length - b.length) < best) { best = Math.abs(a.length - b.length); split = k; lines = [a, b]; }
+      }
+    }
+    const ws = cur.flatMap((u, i) => u.map((w) => ({ start_s: w.start_s, end_s: w.end_s, text: w.text, line: i < split ? 0 : 1 })));
+    caps.push({ start_s: ws[0].start_s, end_s: ws[ws.length - 1].end_s, lines, words: ws, speaker: null });
+    cur = [];
+  };
+  for (const u of units) {
+    if (cur.length) {
+      const trial = [...cur, u];
+      const nWords = trial.flat().length;
+      const lu = cur[cur.length - 1];
+      const lastEnd = lu[lu.length - 1].end_s;
+      const fits = (() => {
+        const all = trial.map(txt).join(" ");
+        if (all.length <= l.max_chars_per_line) return true;
+        if (l.max_lines < 2) return false;
+        for (let k = 1; k < trial.length; k++) {
+          if (trial.slice(0, k).map(txt).join(" ").length <= l.max_chars_per_line && trial.slice(k).map(txt).join(" ").length <= l.max_chars_per_line) return true;
+        }
+        return false;
+      })();
+      const sentence = /[.?!]$/.test(lu[lu.length - 1].text);
+      const tooLong = u[u.length - 1].end_s - cur[0][0].start_s > l.max_duration_s;
+      if ((l.max_words && nWords > l.max_words) || !fits || tooLong || sentence || u[0].start_s - lastEnd > l.pause_break_s) flush();
+    }
+    cur.push(u);
+  }
+  flush();
+  for (let i = 0; i < caps.length; i++) {
+    const next = caps[i + 1]?.start_s ?? Infinity;
+    caps[i].end_s = Math.min(Math.max(caps[i].end_s, caps[i].start_s + l.min_duration_s), next - l.min_gap_s);
+  }
+  return caps;
 }

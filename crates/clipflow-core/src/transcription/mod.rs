@@ -38,6 +38,18 @@ pub struct Segment {
     pub confidence: Option<f32>,
     /// Filled by diarization — never by Whisper.
     pub speaker: Option<String>,
+    /// Word-level timing (for captions); empty if the engine has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Word {
+    pub start_s: f64,
+    pub end_s: f64,
+    /// Without surrounding whitespace.
+    pub text: String,
+    pub probability: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -442,6 +454,10 @@ pub fn transcribe(job: TranscribeJob<'_>, mut progress: impl FnMut(f32, &str)) -
             .map(|mut s| {
                 s.start_s += c.start_s;
                 s.end_s += c.start_s;
+                for w in s.words.iter_mut() {
+                    w.start_s += c.start_s;
+                    w.end_s += c.start_s;
+                }
                 s
             })
             .collect();
@@ -490,7 +506,7 @@ mod tests {
             }
             self.calls.fetch_add(1, Ordering::SeqCst);
             let d = pcm.len() as f64 / 16000.0;
-            Ok(vec![Segment { start_s: d / 2.0 - 0.5, end_s: d / 2.0 + 0.5, text: "x".into(), confidence: None, speaker: None }])
+            Ok(vec![Segment { start_s: d / 2.0 - 0.5, end_s: d / 2.0 + 0.5, text: "x".into(), confidence: None, speaker: None, words: vec![] }])
         }
     }
     struct FakeFactory {
