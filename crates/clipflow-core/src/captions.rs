@@ -380,7 +380,8 @@ pub fn build(segments: &[Segment], l: &CaptionLayout) -> Vec<Caption> {
             c.end_s = (c.start_s + want).min(next_start).max(c.end_s);
         }
         if c.end_s > next_start {
-            c.end_s = next_start.max(c.start_s + 0.05);
+            // Never overlap the next caption; keep a sliver only if there is room.
+            c.end_s = if next_start > c.start_s { next_start } else { c.start_s + 0.05 };
         }
     }
     caps

@@ -550,6 +550,7 @@ fn start_proxy(state: State<'_, Shared>, path: PathBuf, height: Option<u32>) -> 
         // Proxies use at most half the CPU budget: they are a convenience.
         let threads = (p.cpu_thread_budget / 2).max(1);
         ff.make_proxy(&path, &out, height, threads, info.duration_s, ctx.cancel_flag(), |f| ctx.progress(f, "Encoding proxy"))?;
+        clipflow_core::cache::BoundedCache::new(s.proxies_dir(), p.cache_budget_bytes).enforce();
         Ok(json!({ "proxy": out, "cached": false }))
     })))
 }
@@ -585,7 +586,7 @@ fn start_benchmark(state: State<'_, Shared>, req: BenchReq) -> TaskId {
         };
         // The benchmark loads its own model instance; free ours first.
         s.host.unload();
-        let report = benchmark::run(&cfg, &p, Some(hw), ctx.cancel_flag(), |stage, f| ctx.progress(f, stage))?;
+        let report = benchmark::run(&cfg, &p, Some(hw), &ctx.cancel_handle(), |stage, f| ctx.progress(f, stage))?;
         let dir = s.benchmarks_dir();
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("bench-{:?}-{}.json", p.profile, report.created_unix).to_lowercase());
@@ -648,6 +649,8 @@ pub fn run() {
                     }
                     if tick % 120 == 0 {
                         state.cache().enforce();
+                        // Proxies live in their own folder; they share the cache budget.
+                        clipflow_core::cache::BoundedCache::new(state.proxies_dir(), p.cache_budget_bytes).enforce();
                     }
                 }
             })?;

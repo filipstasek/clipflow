@@ -39,9 +39,10 @@ pub enum TaskKind {
 }
 
 impl TaskKind {
-    /// Uses an AI model (counts against the inference limit).
+    /// Uses an AI model (counts against the inference limit). The benchmark
+    /// loads its own model, so it is serialized with real inference too.
     pub fn is_inference(self) -> bool {
-        matches!(self, TaskKind::Transcription | TaskKind::Diarization)
+        matches!(self, TaskKind::Transcription | TaskKind::Diarization | TaskKind::Benchmark)
     }
 }
 

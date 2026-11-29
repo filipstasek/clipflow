@@ -210,9 +210,6 @@ pub fn decide(
         let cur = shots.last_mut().unwrap();
         cur.end_s = cut;
         previous_cam = Some((cur.camera_id.clone(), cut));
-        if shots.len() == 1 && shots[0].reason == ShotReason::Start && cut <= 1e-9 {
-            shots.clear();
-        }
         shots.push(Shot { start_s: cut, end_s: duration_s, camera_id: r.camera.clone(), reason: r.reason, speaker: r.speaker.clone() });
     }
     shots.retain(|s| s.duration_s() > 1e-6);

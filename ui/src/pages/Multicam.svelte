@@ -89,13 +89,16 @@
   }
 
   async function autoSync(c: Camera) {
-    const ref = s.masterAudio ?? s.mics.find((m) => m.path)?.path;
+    const refMic = s.masterAudio ? s.mics.find((m) => m.path === s.masterAudio) : s.mics.find((m) => m.path);
+    const ref = s.masterAudio ?? refMic?.path;
+    // The estimate is relative to the reference file; shift it onto the timeline clock.
+    const refOffset = refMic?.offset_s ?? 0;
     if (!ref || !c.media_path) return app.notify("Needs a camera file and a reference (master audio or a microphone)", "err");
     syncing = c.id;
     try {
       const id = await call<number>("start_sync_analysis", { reference: { path: ref }, other: { path: c.media_path } });
       const t = await app.wait(id);
-      c.sync_offset_s = Math.round(t.result.offset_s * 1000) / 1000;
+      c.sync_offset_s = Math.round((t.result.offset_s + refOffset) * 1000) / 1000;
       app.notify(`${c.name}: offset ${c.sync_offset_s.toFixed(2)} s (confidence ${(t.result.confidence * 100).toFixed(0)}%)`, t.result.confidence > 0.5 ? "ok" : "info");
       replan();
     } catch (e) {
@@ -141,7 +144,7 @@
     if (!out) return;
     try {
       await call("export_multicam", {
-        req: { cameras: $state.snapshot(s.cameras), shots: $state.snapshot(s.plan.shots), master_audio: s.masterAudio, master_offset_s: 0, target, output: out },
+        req: { cameras: $state.snapshot(s.cameras), shots: $state.snapshot(s.plan.shots), master_audio: s.masterAudio, master_offset_s: s.mics.find((m) => m.path === s.masterAudio)?.offset_s ?? 0, target, output: out },
       });
       app.notify(toResolve ? "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result" : `Exported ${fileName(out)}`, "ok");
     } catch (e) {

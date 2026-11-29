@@ -14,6 +14,7 @@ use clipflow_core::hardware;
 use clipflow_core::profiles::{self, GpuPolicy, PerformanceProfile, ProfileOverrides};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 fn main() {
     if let Err(e) = real_main() {
@@ -71,7 +72,7 @@ fn real_main() -> Result<(), String> {
         eprintln!("  · {r}");
     }
 
-    let report = benchmark::run(&cfg, &params, Some(hw), &AtomicBool::new(false), |stage, f| {
+    let report = benchmark::run(&cfg, &params, Some(hw), &Arc::new(AtomicBool::new(false)), |stage, f| {
         eprintln!("[{:>3.0}%] {stage}", f * 100.0);
     })
     .map_err(|e| e.to_string())?;

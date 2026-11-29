@@ -188,7 +188,7 @@ pub fn run(
     cfg: &BenchConfig,
     params: &ProcessingParams,
     hw: Option<HardwareInfo>,
-    cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
     mut progress: impl FnMut(&str, f32),
 ) -> Result<BenchReport> {
     let monitor = Arc::new(ResourceMonitor::new());
@@ -334,7 +334,7 @@ pub fn run(
                         gpu,
                         options: TranscribeOptions { language: cfg.language.clone(), threads: params.threads_per_inference, initial_prompt: None },
                         journal: None,
-                        cancel: Arc::new(AtomicBool::new(cancel.load(Ordering::Relaxed))),
+                        cancel: cancel.clone(),
                     },
                     |_, _| {},
                 )?;
@@ -449,7 +449,7 @@ mod tests {
         let hw = HardwareInfo::fallback();
         let p = resolve(PerformanceProfile::Balanced, &hw, &Default::default());
         let cfg = BenchConfig { synthetic_s: 120.0, ..Default::default() };
-        let r = run(&cfg, &p, Some(hw), &AtomicBool::new(false), |_, _| {}).unwrap();
+        let r = run(&cfg, &p, Some(hw), &Arc::new(AtomicBool::new(false)), |_, _| {}).unwrap();
         assert!(r.stages.iter().any(|s| s.name == "dsp_envelope_synthetic" && s.speed_x.unwrap_or(0.0) > 1.0));
         assert!(to_markdown(&r).contains("| silence_detection |"));
     }
