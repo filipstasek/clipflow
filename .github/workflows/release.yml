@@ -48,7 +48,7 @@ jobs:
             target: aarch64-apple-darwin
             args: "--target aarch64-apple-darwin"
             features: whisper-metal
-          - os: macos-13                # Intel Mac, CPU
+          - os: macos-latest            # Intel Mac (cross-compiled), CPU
             target: x86_64-apple-darwin
             args: "--target x86_64-apple-darwin"
             features: whisper
@@ -93,6 +93,8 @@ jobs:
 
   beta-channel:
     needs: [version, build]
+    # Publish whatever platforms built, even if one of them failed.
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
