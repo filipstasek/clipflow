@@ -28,6 +28,26 @@ impl UpdateChannel {
     }
 }
 
+/// Check that a channel's update manifest can be downloaded, and explain
+/// the usual reasons when it cannot (private repository, nothing promoted).
+pub fn check_update_manifest(channel: UpdateChannel, repo: &str) -> std::result::Result<(), String> {
+    match ureq::get(&channel.manifest_url(repo)).call() {
+        Ok(_) => Ok(()),
+        Err(ureq::Error::StatusCode(404)) => {
+            // Is the repository itself reachable without signing in?
+            let public = ureq::get(&format!("https://github.com/{repo}")).call().is_ok();
+            Err(if !public {
+                format!("Updates are downloaded from github.com/{repo}, which is private. Make the repository public to receive updates.")
+            } else if channel == UpdateChannel::Stable {
+                "No stable version has been published yet. Switch to the Beta channel, or promote a beta to stable.".into()
+            } else {
+                "No beta version has been published yet.".into()
+            })
+        }
+        Err(e) => Err(format!("Could not reach GitHub to check for updates ({e}). Check your internet connection.")),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppSettings {

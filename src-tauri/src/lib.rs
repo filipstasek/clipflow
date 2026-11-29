@@ -639,6 +639,10 @@ async fn check_for_update(app: &tauri::AppHandle) -> Cmd<Option<UpdateInfo>> {
     use tauri_plugin_updater::UpdaterExt;
     let state = app.state::<Shared>();
     let channel = state.settings.read().update_channel;
+    // A clear reason instead of the updater's generic error.
+    tauri::async_runtime::spawn_blocking(move || clipflow_core::settings::check_update_manifest(channel, REPO))
+        .await
+        .map_err(err)??;
     let url = tauri::Url::parse(&channel.manifest_url(REPO)).map_err(err)?;
     let updater = app.updater_builder().endpoints(vec![url]).map_err(err)?.build().map_err(err)?;
     let found = updater.check().await.map_err(err)?;
