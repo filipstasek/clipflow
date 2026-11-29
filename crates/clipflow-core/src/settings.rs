@@ -35,8 +35,11 @@ pub fn check_update_manifest(channel: UpdateChannel, repo: &str) -> std::result:
         Ok(_) => Ok(()),
         Err(ureq::Error::StatusCode(404)) => {
             // Is the repository itself reachable without signing in?
-            let public = ureq::get(&format!("https://github.com/{repo}")).call().is_ok();
-            Err(if !public {
+            let private = matches!(
+                ureq::get(&format!("https://github.com/{repo}")).call(),
+                Err(ureq::Error::StatusCode(404))
+            );
+            Err(if private {
                 format!("Updates are downloaded from github.com/{repo}, which is private. Make the repository public to receive updates.")
             } else if channel == UpdateChannel::Stable {
                 "No stable version has been published yet. Switch to the Beta channel, or promote a beta to stable.".into()

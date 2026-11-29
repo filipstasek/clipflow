@@ -23,7 +23,8 @@ Resolve; Python is not needed).
 
 local VERSION = "1"
 local SEP = package.config:sub(1, 1)
-local HOME = os.getenv("HOME") or os.getenv("USERPROFILE") or "."
+-- Same folder the app uses: the profile folder on Windows (HOME may point elsewhere there).
+local HOME = (SEP == "\\" and os.getenv("USERPROFILE")) or os.getenv("HOME") or os.getenv("USERPROFILE") or "."
 local LIVE = table.concat({ HOME, "ClipFlow", "bridge", "live" }, SEP)
 
 -- ------------------------------------------------------------------ JSON

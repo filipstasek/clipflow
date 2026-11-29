@@ -140,7 +140,7 @@
   .live { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
   main { overflow: auto; min-width: 0; position: relative; }
   .demo { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-2); background: var(--bg-2); border-bottom: 1px solid var(--border); padding: 8px 32px; }
-  .toast { position: fixed; right: 20px; bottom: 20px; display: flex; gap: 9px; align-items: center; max-width: 460px; padding: 11px 14px; border-radius: var(--radius); background: var(--panel-3); border: 1px solid var(--border-2); box-shadow: var(--shadow); z-index: 50; }
+  .toast { position: fixed; right: 20px; bottom: 20px; display: flex; gap: 8px; align-items: center; max-width: 460px; padding: 12px 16px; border-radius: var(--radius); background: var(--panel-3); border: 1px solid var(--border-2); box-shadow: var(--shadow); z-index: 50; }
   .toast { animation: rise 300ms var(--ease); }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   .toast.ok :global(svg) { color: var(--ok); }

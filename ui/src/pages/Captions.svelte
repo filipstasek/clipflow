@@ -182,7 +182,7 @@
             <Slider label="Size" bind:value={s.style.font_size} min={24} max={180} unit=" px" />
             <div class="row">
               <label class="switch small"><input type="checkbox" bind:checked={s.style.bold} /><span class="track"></span>Bold</label>
-              <label class="switch small"><input type="checkbox" bind:checked={s.style.uppercase} /><span class="track"></span>UPPERCASE</label>
+              <label class="switch small"><input type="checkbox" bind:checked={s.style.uppercase} /><span class="track"></span>All caps</label>
             </div>
             <div class="field">Text colour
               <div class="swatches">{#each colors as c}<button class="sw" class:on={s.style.text_color === c} style="background:{c}" aria-label={c} onclick={() => (s.style!.text_color = c)}></button>{/each}</div>

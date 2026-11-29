@@ -41,15 +41,15 @@ ClipFlow finds silences, transcribes speech (Slovak first), works out who is spe
 | Proxy generation (on demand, profile resolution) | ✅ (backend; UI hook next phase) |
 | Benchmarks (CLI + in-app, incl. UI frame-gap measurement) | ✅ |
 | **Editor timelines in**: Resolve FCPXML / Premiere FCP7 XML → cameras, mics, sync offsets (no file picking) | ✅ |
-| **Resolve live link** (`ClipFlow.lua`, free version): read timeline, render audio, apply cuts, build multicam, add Text+ captions | ✅ logic tested against a Resolve API mock — needs testing in Resolve |
+| **Resolve live link** (`ClipFlow.lua`, free version): read timeline, render audio, apply cuts, build multicam, add Text+ captions | ✅ tested against a Resolve API mock and in Resolve |
 | Resolve file bridge (Send Timeline / Import Result) | ✅ fallback |
 | **Styled captions**: word timing, Reels/YouTube presets, Slovak line rules → SRT, ASS, Resolve titles | ✅ |
-| Installers: Windows `.exe`/`.msi`, macOS `.dmg` (GitHub Releases on tag `v*`) | ✅ workflow (unsigned) |
+| Installers: Windows `.exe`, macOS `.dmg` (Apple Silicon + Intel), auto-update with Beta / Stable channels | ✅ (not code-signed) |
 
 ## Repository layout
 
 ```
-crates/clipflow-core   processing core (no UI) — all logic + 56 unit tests
+crates/clipflow-core   processing core (no UI) — all logic + unit tests
 crates/clipflow-bench  benchmark CLI
 src-tauri              desktop shell: Tauri 2 commands & events
 ui                     Svelte 5 + TypeScript interface (dark theme)
