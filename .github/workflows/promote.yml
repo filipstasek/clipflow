@@ -1,0 +1,33 @@
+name: Promote to stable
+
+# Actions → "Promote to stable" → Run workflow, with a beta tag such as
+# v0.2.0-beta.7. The same, already tested files become the stable release
+# (nothing is rebuilt) and apps on the Stable channel update to it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Beta release tag to promote (e.g. v0.2.0-beta.7)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Mark the release as stable
+        run: gh release edit "$TAG" --prerelease=false --latest
+      - name: Point the Stable channel at it
+        run: |
+          gh release download "$TAG" -p latest.json -D .
+          gh release view stable-channel >/dev/null 2>&1 || \
+            gh release create stable-channel --prerelease --title "Update channel: stable" \
+              --notes "Update manifest for apps on the Stable channel. Not an installer — see the latest release instead."
+          gh release upload stable-channel latest.json --clobber

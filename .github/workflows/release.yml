@@ -1,20 +1,41 @@
-name: Release
+name: Release (beta)
 
-# Push a tag like `v0.2.0` (or run manually) to build installers:
-#   Windows: NSIS .exe + .msi   ·   macOS: .dmg for Apple Silicon and Intel
-# Installers are unsigned for now: Windows shows a SmartScreen warning,
-# macOS needs right-click → Open the first time.
+# Actions → "Release (beta)" → Run workflow.
+# Builds signed installers + update packages for Windows and macOS and
+# publishes them as a GitHub pre-release v<version>-beta.<run>. Apps on the
+# Beta channel update to it; promote it to Stable with "Promote to stable".
+#
+# Needs the repository secret TAURI_SIGNING_PRIVATE_KEY (updater signing key).
+# Installers are not code-signed: Windows shows SmartScreen, macOS needs
+# right-click → Open the first time.
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      notes:
+        description: "What changed (shown in the update dialog)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
+concurrency: release
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          base=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=${base}-beta.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -44,20 +65,44 @@ jobs:
       - name: Install UI dependencies
         run: npm ci
         working-directory: ui
+      - name: Stamp beta version
+        shell: bash
+        run: |
+          node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.version='${{ needs.version.outputs.version }}';require('fs').writeFileSync(f, JSON.stringify(c,null,2)+'\n')"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: src-tauri
           tauriScript: npx --prefix ../ui tauri
           args: ${{ matrix.args }} --features ${{ matrix.features }}
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}
-          releaseName: ClipFlow ${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}
+          tagName: v${{ needs.version.outputs.version }}
+          releaseName: ClipFlow ${{ needs.version.outputs.version }}
           releaseBody: |
-            Download the installer for your system below.
+            ${{ inputs.notes }}
+
+            **Beta.** Download for your system:
             - Windows: `ClipFlow_*_x64-setup.exe`
-            - Mac (M1/M2/M3/M4): `ClipFlow_*_aarch64.dmg`
+            - Mac (M1–M4): `ClipFlow_*_aarch64.dmg`
             - Mac (Intel): `ClipFlow_*_x64.dmg`
-            FFmpeg must be installed (or placed next to the app) until it is bundled.
-          releaseDraft: true
+          releaseDraft: false
           prerelease: true
+          includeUpdaterJson: true
+
+  beta-channel:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Point the Beta channel at this release
+        run: |
+          tag="v${{ needs.version.outputs.version }}"
+          gh release download "$tag" -p latest.json -D .
+          gh release view beta-channel >/dev/null 2>&1 || \
+            gh release create beta-channel --prerelease --title "Update channel: beta" \
+              --notes "Update manifest for apps on the Beta channel. Not an installer — see the newest release instead."
+          gh release upload beta-channel latest.json --clobber

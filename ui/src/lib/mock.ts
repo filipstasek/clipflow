@@ -59,6 +59,8 @@ const settings: AppSettings = {
   model_dir: null,
   cache_dir: null,
   detect_on_startup: true,
+  update_channel: "stable",
+  check_updates_on_start: true,
 };
 
 function system(): SystemInfo {
@@ -349,6 +351,10 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return [];
       case "resources":
         return null;
+      case "check_update":
+        return { version: "0.2.0-beta.4", current: "0.1.0", notes: "Resolve live link\nStyled captions", date: null, channel: settings.update_channel };
+      case "install_update":
+        throw new Error("Updates are installed by the desktop app.");
       case "resolve_status":
         return demoResolve;
       case "resolve_timeline":

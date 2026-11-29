@@ -70,6 +70,9 @@
           <span class="muted small">{p.gpu_backend ? p.gpu_backend.toUpperCase() : "CPU"} · {p.cpu_thread_budget} threads</span>
         </button>
       {/if}
+      {#if app.update}
+        <button class="upd" onclick={() => (app.page = "settings")}>Version {app.update.version} available</button>
+      {/if}
       <div class="link" title={app.resolve ? `Connected to ${app.resolve.project ?? "Resolve"}` : "In Resolve: Workspace › Scripts › ClipFlow"}>
         <span class="ldot" class:on={!!app.resolve}></span>
         <span class="grow">{app.resolve ? `Resolve · ${app.resolve.timeline ?? "no timeline"}` : "Resolve not connected"}</span>
@@ -130,6 +133,7 @@
   .profile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; color: var(--text); }
   .profile:hover { border-color: var(--border-2); }
   .pname { font-weight: 500; }
+  .upd { text-align: left; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(232, 163, 61, 0.4); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 12px; }
   .link { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ldot { width: 7px; height: 7px; border-radius: 50%; background: #4a4a4f; flex: none; }
   .ldot.on { background: var(--ok); }

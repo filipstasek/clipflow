@@ -78,6 +78,8 @@ export interface AppSettings {
   model_dir: string | null;
   cache_dir: string | null;
   detect_on_startup: boolean;
+  update_channel: "stable" | "beta";
+  check_updates_on_start: boolean;
 }
 
 export interface SystemInfo {
@@ -373,4 +375,12 @@ export interface ResolveStatus {
   timeline: string | null;
   version: string | null;
   busy: boolean;
+}
+
+export interface UpdateInfo {
+  version: string;
+  current: string;
+  notes: string | null;
+  date: string | null;
+  channel: "stable" | "beta";
 }

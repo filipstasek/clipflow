@@ -27,9 +27,26 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
     "category": "Video",
     "shortDescription": "Offline podcast & multicam editing assistant",
-    "externalBin": []
+    "externalBin": [],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCMzQ1ODAyOTQxMUVDNjkKUldScDdCR1VBbGcwZThoT0gyd0ZBZzU5cndkaHdGcGVHTE1BSGsrUWlNWnlXT2dIeWtTQ1dkQzAK",
+      "endpoints": [
+        "https://github.com/filipstasek/clipflow/releases/download/stable-channel/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

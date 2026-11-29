@@ -613,6 +613,71 @@ async fn resolve_build_multicam(shots: Vec<Shot>, name: Option<String>) -> Cmd<s
         .map_err(err)?
 }
 
+// ---------------------------------------------------------------- updates
+
+const REPO: &str = "filipstasek/clipflow";
+
+/// Update found by the last check, kept until the user installs it.
+#[derive(Default)]
+struct PendingUpdate(parking_lot::Mutex<Option<tauri_plugin_updater::Update>>);
+
+#[derive(Serialize, Clone)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: Option<String>,
+    date: Option<String>,
+    channel: clipflow_core::settings::UpdateChannel,
+}
+
+async fn check_for_update(app: &tauri::AppHandle) -> Cmd<Option<UpdateInfo>> {
+    use tauri_plugin_updater::UpdaterExt;
+    let state = app.state::<Shared>();
+    let channel = state.settings.read().update_channel;
+    let url = tauri::Url::parse(&channel.manifest_url(REPO)).map_err(err)?;
+    let updater = app.updater_builder().endpoints(vec![url]).map_err(err)?.build().map_err(err)?;
+    let found = updater.check().await.map_err(err)?;
+    let info = found.as_ref().map(|u| UpdateInfo {
+        version: u.version.clone(),
+        current: u.current_version.clone(),
+        notes: u.body.clone(),
+        date: u.date.map(|d| d.to_string()),
+        channel,
+    });
+    *app.state::<PendingUpdate>().0.lock() = found;
+    Ok(info)
+}
+
+/// Look for a newer version on the chosen channel (stable or beta).
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Cmd<Option<UpdateInfo>> {
+    check_for_update(&app).await
+}
+
+/// Download, verify the signature, install and restart. Never runs while
+/// background work is in progress, so nothing is lost.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, state: State<'_, Shared>) -> Cmd<()> {
+    if state.queue.list().iter().any(|t| !t.state.is_terminal()) {
+        return Err("Finish or cancel running tasks before updating.".into());
+    }
+    let update = app.state::<PendingUpdate>().0.lock().take().ok_or("Check for updates first.")?;
+    let mut done: u64 = 0;
+    let handle = app.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                done += chunk as u64;
+                let _ = handle.emit("update-progress", json!({ "downloaded": done, "total": total }));
+            },
+            || {},
+        )
+        .await
+        .map_err(err)?;
+    state.queue.shutdown();
+    app.restart();
+}
+
 // ---------------------------------------------------------------- proxies
 
 #[tauri::command]
@@ -694,6 +759,8 @@ fn list_benchmarks(state: State<'_, Shared>) -> Vec<serde_json::Value> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(PendingUpdate::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let events = Arc::new(move |info: &TaskInfo| {
@@ -701,6 +768,16 @@ pub fn run() {
             });
             let state = AppState::new(events);
             app.manage(state.clone());
+
+            // Look for updates in the background; only tell the UI, never install.
+            if state.settings.read().check_updates_on_start {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(Some(info)) = check_for_update(&handle).await {
+                        let _ = handle.emit("update", &info);
+                    }
+                });
+            }
 
             // Hardware detection can take seconds (driver probes); the window
             // opens at once with conservative defaults and updates when done.
@@ -770,6 +847,8 @@ pub fn run() {
             export_multicam,
             start_proxy,
             bridge_status,
+            check_update,
+            install_update,
             resolve_status,
             resolve_timeline,
             start_resolve_audio,

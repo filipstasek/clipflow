@@ -1,13 +1,43 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, pickFolder } from "../lib/api";
+  import { call, on, pickFolder } from "../lib/api";
   import { bytes, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
-  import type { AppSettings, BridgeStatus, GpuPolicy, SystemInfo } from "../lib/types";
+  import type { AppSettings, BridgeStatus, GpuPolicy, SystemInfo, UpdateInfo } from "../lib/types";
   import { onMount } from "svelte";
 
   let bridge = $state<BridgeStatus | null>(null);
   onMount(async () => (bridge = await call<BridgeStatus>("bridge_status")));
+
+  let checking = $state(false);
+  let installing = $state(false);
+  let checked = $state(false);
+  let progress = $state<{ downloaded: number; total: number | null } | null>(null);
+
+  async function checkNow() {
+    checking = true;
+    try {
+      app.update = await call<UpdateInfo | null>("check_update");
+      checked = true;
+    } catch (e) {
+      app.notify(errText(e), "err");
+    } finally {
+      checking = false;
+    }
+  }
+
+  async function installNow() {
+    installing = true;
+    const off = await on<{ downloaded: number; total: number | null }>("update-progress", (p) => (progress = p));
+    try {
+      await call("install_update"); // restarts the app on success
+    } catch (e) {
+      app.notify(errText(e), "err");
+    } finally {
+      installing = false;
+      off();
+    }
+  }
 
   async function installScripts() {
     try {
@@ -118,6 +148,35 @@
             <button class:on={draft.processing_priority === "normal"} disabled={!draft.low_priority_consent} onclick={() => (draft.processing_priority = "normal")}>Normal</button>
             <button class:on={draft.processing_priority === "low"} disabled={!draft.low_priority_consent} onclick={() => (draft.processing_priority = "low")}>Below normal</button>
           </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Updates</h2><span class="mono small muted">v{sys.version}</span></div>
+        <div class="col">
+          <div class="row">
+            <span class="small grow" style="color:var(--text-2)">Channel</span>
+            <div class="seg">
+              <button class:on={draft.update_channel === "stable"} onclick={() => (draft.update_channel = "stable")}>Stable</button>
+              <button class:on={draft.update_channel === "beta"} onclick={() => (draft.update_channel = "beta")}>Beta</button>
+            </div>
+          </div>
+          <p class="small muted">{draft.update_channel === "beta" ? "Every new build as soon as it is released. Good for testing; may have rough edges." : "Builds that ran as beta first and were then promoted."} Updates are signed and never install without your click.</p>
+          <label class="switch small"><input type="checkbox" bind:checked={draft.check_updates_on_start} /><span class="track"></span>Check for updates when ClipFlow starts</label>
+          {#if app.update}
+            <div class="integ">
+              <div class="row"><b class="grow">Version {app.update.version}</b><span class="muted small">current {app.update.current}</span></div>
+              {#if app.update.notes}<p class="small" style="color:var(--text-2);white-space:pre-line">{app.update.notes.trim()}</p>{/if}
+              {#if installing && progress}
+                <div class="progress"><div style="width:{progress.total ? (progress.downloaded / progress.total) * 100 : 30}%"></div></div>
+              {/if}
+              <button class="btn primary sm" style="align-self:flex-start" disabled={installing || app.activeTasks.length > 0} onclick={installNow}>{installing ? "Installing…" : "Install and restart"}</button>
+              {#if app.activeTasks.length > 0}<p class="small muted">Finish or cancel running tasks first.</p>{/if}
+            </div>
+          {:else if checked}
+            <p class="small muted">You are on the newest {sys.settings.update_channel} version.</p>
+          {/if}
+          <button class="btn sm" style="align-self:flex-start" disabled={checking || dirty} title={dirty ? "Save settings first" : ""} onclick={checkNow}><Icon name="refresh" size={13} /> {checking ? "Checking…" : "Check now"}</button>
         </div>
       </div>
 

@@ -7,6 +7,27 @@ use crate::priority::ProcessingPriority;
 use crate::profiles::{PerformanceProfile, ProfileOverrides};
 use crate::Result;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// Builds that were tried as beta and promoted.
+    #[default]
+    Stable,
+    /// Every new build, as soon as it is released.
+    Beta,
+}
+
+impl UpdateChannel {
+    /// Where the release workflow publishes this channel's `latest.json`.
+    pub fn manifest_url(self, repo: &str) -> String {
+        let tag = match self {
+            UpdateChannel::Stable => "stable-channel",
+            UpdateChannel::Beta => "beta-channel",
+        };
+        format!("https://github.com/{repo}/releases/download/{tag}/latest.json")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppSettings {
@@ -21,6 +42,9 @@ pub struct AppSettings {
     pub cache_dir: Option<PathBuf>,
     /// Re-run hardware detection on every start (otherwise only on request).
     pub detect_on_startup: bool,
+    pub update_channel: UpdateChannel,
+    /// Look for a new version when the app starts (never installs by itself).
+    pub check_updates_on_start: bool,
 }
 
 impl Default for AppSettings {
@@ -34,6 +58,8 @@ impl Default for AppSettings {
             model_dir: None,
             cache_dir: None,
             detect_on_startup: true,
+            update_channel: UpdateChannel::Stable,
+            check_updates_on_start: true,
         }
     }
 }
@@ -107,6 +133,15 @@ impl AppDirs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_channels_have_their_own_manifest() {
+        assert_eq!(UpdateChannel::Stable.manifest_url("o/r"), "https://github.com/o/r/releases/download/stable-channel/latest.json");
+        assert!(UpdateChannel::Beta.manifest_url("o/r").contains("/beta-channel/"));
+        // Settings saved before channels existed still load (as stable).
+        let s: AppSettings = serde_json::from_str(r#"{"profile":"eco"}"#).unwrap();
+        assert_eq!(s.update_channel, UpdateChannel::Stable);
+    }
 
     #[test]
     fn roundtrip_and_corrupt_file() {

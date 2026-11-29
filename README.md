@@ -91,9 +91,16 @@ cargo test -p clipflow-core
 
 ClipFlow looks for FFmpeg in this order: path set in Settings → `CLIPFLOW_FFMPEG` → next to the executable (bundled sidecar) → `PATH`. To bundle it, place `ffmpeg`/`ffprobe` binaries (LGPL build) in `src-tauri/binaries/` named with the target triple and list them under `bundle.externalBin` in `tauri.conf.json`.
 
-## Installing
+## Installing and updating
 
-Push a tag (`git tag v0.2.0 && git push --tags`) and the *Release* workflow builds a draft GitHub Release with `ClipFlow_*_x64-setup.exe` (Windows), `ClipFlow_*_aarch64.dmg` (Apple Silicon, Metal) and `ClipFlow_*_x64.dmg` (Intel Mac). Installers are unsigned: Windows shows SmartScreen ("More info → Run anyway"), macOS needs right-click → Open the first time.
+Releases run in two channels:
+
+1. **Actions → Release (beta) → Run workflow** builds signed update packages and installers (`ClipFlow_*_x64-setup.exe`, `ClipFlow_*_aarch64.dmg`, `ClipFlow_*_x64.dmg`) as a GitHub pre-release `v<version>-beta.<n>`. Apps on the **Beta** channel offer it immediately.
+2. **Actions → Promote to stable**, with that tag, turns the same files into the stable release (nothing is rebuilt). Apps on the **Stable** channel then offer it.
+
+The app checks on start (and in Settings → Updates), shows the version and notes, and installs only after a click — never while tasks are running. Packages are verified with the updater signing key (`TAURI_SIGNING_PRIVATE_KEY` repository secret; the public key is in `src-tauri/tauri.conf.json`). Bump `version` in `tauri.conf.json` when starting a new release line.
+
+Installers are not code-signed yet: Windows shows SmartScreen ("More info → Run anyway"), macOS needs right-click → Open the first time.
 
 ## Editor workflow
 

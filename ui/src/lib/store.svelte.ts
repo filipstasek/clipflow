@@ -1,5 +1,5 @@
 import { call, on } from "./api";
-import type { ResolveStatus, ResourceSnapshot, SystemInfo, TaskInfo } from "./types";
+import type { ResolveStatus, ResourceSnapshot, SystemInfo, TaskInfo, UpdateInfo } from "./types";
 
 type Waiter = { resolve: (t: TaskInfo) => void; reject: (e: Error) => void };
 
@@ -11,6 +11,8 @@ class AppStore {
   tasks = $state<TaskInfo[]>([]);
   /** Live link to DaVinci Resolve (null = script window not open). */
   resolve = $state<ResolveStatus | null>(null);
+  /** Newer version found on the chosen channel. */
+  update = $state<UpdateInfo | null>(null);
   page = $state("overview");
   toast = $state<{ text: string; kind: "ok" | "err" | "info" } | null>(null);
   private waiters = new Map<number, Waiter[]>();
@@ -24,6 +26,7 @@ class AppStore {
     await on<SystemInfo>("system", (s) => (this.system = s));
     this.resolve = await call<ResolveStatus | null>("resolve_status");
     await on<ResolveStatus | null>("resolve", (r) => (this.resolve = r));
+    await on<UpdateInfo>("update", (u) => (this.update = u));
     await on<ResourceSnapshot>("resources", (r) => {
       this.resources = r;
       this.cpuHistory = [...this.cpuHistory.slice(-59), r.process_cpu_percent];
