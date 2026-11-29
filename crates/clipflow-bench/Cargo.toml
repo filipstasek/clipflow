@@ -1,0 +1,17 @@
+[package]
+name = "clipflow-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ClipFlow development benchmark runner"
+
+[features]
+default = []
+whisper = ["clipflow-core/whisper"]
+whisper-cuda = ["clipflow-core/whisper-cuda"]
+whisper-vulkan = ["clipflow-core/whisper-vulkan"]
+whisper-metal = ["clipflow-core/whisper-metal"]
+
+[dependencies]
+clipflow-core = { path = "../clipflow-core" }
+serde_json.workspace = true
