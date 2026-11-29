@@ -1,0 +1,210 @@
+<script lang="ts">
+  import { app, errText } from "../lib/store.svelte";
+  import { call, pickSave } from "../lib/api";
+  import { silence as s } from "../lib/session.svelte";
+  import { clock, duration, fileName } from "../lib/format";
+  import Icon from "../lib/Icon.svelte";
+  import FilePick from "../lib/components/FilePick.svelte";
+  import Waveform from "../lib/components/Waveform.svelte";
+  import Slider from "../lib/components/Slider.svelte";
+  import ProgressRow from "../lib/components/ProgressRow.svelte";
+  import type { AnalysisResult, ExportTarget, SilenceResult } from "../lib/types";
+
+  const task = $derived(app.task(s.taskId));
+  const busy = $derived(task?.state === "running" || task?.state === "queued");
+  const accepted = $derived(s.result?.proposals.filter((c) => c.accepted) ?? []);
+  const removed = $derived(accepted.reduce((a, c) => a + c.end_s - c.start_s, 0));
+  let exporting = $state<ExportTarget | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const presets = {
+    Gentle: { min_silence_ms: 900, padding_ms: 200, merge_gap_ms: 100, auto_margin_db: 6, keep_breaths: true },
+    Standard: { min_silence_ms: 500, padding_ms: 120, merge_gap_ms: 150, auto_margin_db: 8, keep_breaths: false },
+    Tight: { min_silence_ms: 300, padding_ms: 60, merge_gap_ms: 220, auto_margin_db: 10, keep_breaths: false },
+  };
+
+  async function analyze() {
+    if (!s.path) return;
+    s.result = null;
+    s.analysis = null;
+    try {
+      s.taskId = await call<number>("start_audio_analysis", { audio: { path: s.path } });
+      const t = await app.wait(s.taskId);
+      s.analysis = t.result as AnalysisResult;
+      await detect();
+    } catch (e) {
+      app.notify(errText(e), "err");
+    }
+  }
+
+  async function detect() {
+    if (!s.analysis) return;
+    try {
+      s.result = await call<SilenceResult>("detect_silence", { envelopeKey: s.analysis.envelope_key, params: $state.snapshot(s.params) });
+    } catch (e) {
+      app.notify(errText(e), "err");
+    }
+  }
+
+  // Re-detection is pure DSP on the cached envelope — instant, so run it live.
+  function changed() {
+    clearTimeout(timer);
+    timer = setTimeout(detect, 120);
+  }
+
+  function preset(name: keyof typeof presets) {
+    Object.assign(s.params, presets[name]);
+    changed();
+  }
+
+  function setAll(v: boolean) {
+    if (!s.result) return;
+    for (const c of s.result.proposals) c.accepted = v;
+  }
+
+  async function exportTo(target: ExportTarget) {
+    if (!s.result || !s.path) return;
+    const ext = target === "premiere_pro" ? "xml" : "fcpxml";
+    const base = fileName(s.path).replace(/\.[^.]+$/, "");
+    const output = await pickSave(`${base}_clipflow.${ext}`, ext, target === "premiere_pro" ? "Premiere Pro XML" : "DaVinci Resolve FCPXML");
+    if (!output) return;
+    exporting = target;
+    try {
+      await call("export_silence", { req: { media: s.path, duration_s: s.result.duration_s, cuts: $state.snapshot(s.result.proposals), target, output } });
+      app.notify(`Exported ${fileName(output)} — import it in ${target === "premiere_pro" ? "Premiere Pro" : "DaVinci Resolve"}`, "ok");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    } finally {
+      exporting = null;
+    }
+  }
+</script>
+
+<div class="page">
+  <div class="page-head">
+    <div class="grow">
+      <h1>Silence cuts</h1>
+      <p class="sub">DSP-only detection — no AI model, no GPU. Cuts are proposals until you export.</p>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div class="col main">
+      <div class="card">
+        <div class="row">
+          <div class="grow"><FilePick bind:path={s.path} label="Choose a video or audio file" /></div>
+          <button class="btn primary" disabled={!s.path || busy} onclick={analyze}><Icon name="wave" size={15} /> Analyze audio</button>
+        </div>
+        {#if task}<div style="margin-top:12px"><ProgressRow {task} /></div>{/if}
+      </div>
+
+      {#if s.analysis && s.result}
+        <div class="card">
+          <div class="stats">
+            <div><span class="section-title">Original</span><b class="num">{clock(s.result.duration_s)}</b></div>
+            <div><span class="section-title">Cuts</span><b class="num">{accepted.length}<span class="muted"> / {s.result.proposals.length}</span></b></div>
+            <div><span class="section-title">Removed</span><b class="num cut">−{duration(removed)}</b></div>
+            <div><span class="section-title">New length</span><b class="num ok">{clock(s.result.duration_s - removed)}</b></div>
+            <div><span class="section-title">Threshold</span><b class="num">{s.result.threshold_db.toFixed(1)} dB</b></div>
+          </div>
+          <Waveform overview={s.analysis.overview} duration={s.result.duration_s} cuts={s.result.proposals} threshold={s.result.threshold_db} />
+          <div class="legend muted small">
+            <span><i class="sw wav"></i>Audio level</span>
+            <span><i class="sw cut"></i>Proposed cut</span>
+            <span><i class="sw th"></i>Threshold</span>
+            <span class="spacer"></span>
+            <span>Noise floor {s.result.noise_floor_db.toFixed(0)} dB · speech {s.result.speech_level_db.toFixed(0)} dB{s.result.breaths_kept ? ` · ${s.result.breaths_kept} breaths kept` : ""}</span>
+          </div>
+        </div>
+
+        <div class="card flush">
+          <div class="card-head pad">
+            <h2>Proposed cuts</h2>
+            <button class="btn sm ghost" onclick={() => setAll(true)}>Accept all</button>
+            <button class="btn sm ghost" onclick={() => setAll(false)}>Reject all</button>
+          </div>
+          <div class="cuts">
+            <table>
+              <thead><tr><th></th><th>Start</th><th>End</th><th>Length</th><th>Level</th><th>Confidence</th></tr></thead>
+              <tbody>
+                {#each s.result.proposals as c (c.id)}
+                  <tr class:off={!c.accepted}>
+                    <td style="width:44px"><label class="switch"><input type="checkbox" bind:checked={c.accepted} /><span class="track"></span></label></td>
+                    <td class="mono">{clock(c.start_s, true)}</td>
+                    <td class="mono">{clock(c.end_s, true)}</td>
+                    <td class="mono">{(c.end_s - c.start_s).toFixed(2)} s</td>
+                    <td class="mono muted">{c.mean_db.toFixed(0)} dB</td>
+                    <td style="width:140px"><div class="conf"><div style="width:{c.confidence * 100}%"></div></div></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {:else if !busy}
+        <div class="card"><div class="empty">
+          <div class="ico"><Icon name="scissors" /></div>
+          <div><b style="color:var(--text)">Pick a recording to begin</b></div>
+          <div class="small">Audio is streamed once and summarised (≈ 1 MB per hour). After that every parameter change is instant.</div>
+        </div></div>
+      {/if}
+    </div>
+
+    <div class="col side">
+      <div class="card">
+        <div class="card-head"><h2>Detection</h2></div>
+        <div class="seg" style="width:100%">
+          {#each Object.keys(presets) as name}
+            <button style="flex:1" onclick={() => preset(name as keyof typeof presets)}>{name}</button>
+          {/each}
+        </div>
+        <div class="col" style="gap:14px;margin-top:14px">
+          <label class="switch small"><input type="checkbox" bind:checked={s.params.auto_threshold} onchange={changed} /><span class="track"></span>Automatic threshold (from noise floor)</label>
+          {#if s.params.auto_threshold}
+            <Slider label="Margin above noise floor" bind:value={s.params.auto_margin_db} min={2} max={20} unit=" dB" onchange={changed} />
+          {:else}
+            <Slider label="Threshold" bind:value={s.params.threshold_db} min={-70} max={-15} unit=" dB" onchange={changed} />
+          {/if}
+          <Slider label="Minimum silence" bind:value={s.params.min_silence_ms} min={150} max={3000} step={50} unit=" ms" hint="Shorter pauses are left alone." onchange={changed} />
+          <Slider label="Padding" bind:value={s.params.padding_ms} min={0} max={500} step={10} unit=" ms" hint="Kept on each side so words aren't clipped." onchange={changed} />
+          <Slider label="Merge gap" bind:value={s.params.merge_gap_ms} min={0} max={600} step={10} unit=" ms" hint="Clicks shorter than this don't split a cut." onchange={changed} />
+          <label class="switch small"><input type="checkbox" bind:checked={s.params.keep_breaths} onchange={changed} /><span class="track"></span>Preserve breaths</label>
+          {#if s.params.keep_breaths}
+            <Slider label="Max breath length" bind:value={s.params.breath_max_ms} min={150} max={900} step={10} unit=" ms" onchange={changed} />
+          {/if}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Export</h2></div>
+        <p class="muted small" style="margin-bottom:12px">Creates a timeline referencing your original media with the accepted cuts applied. Nothing is rendered.</p>
+        <div class="col">
+          <button class="btn" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("premiere_pro")}><Icon name="download" size={15} /> Premiere Pro (.xml)</button>
+          <button class="btn" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve")}><Icon name="download" size={15} /> DaVinci Resolve (.fcpxml)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+  .main, .side { gap: 16px; }
+  .side { position: sticky; top: 0; }
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stats div { display: flex; flex-direction: column; gap: 2px; }
+  .stats b { font-size: 18px; font-weight: 600; }
+  .stats .cut { color: var(--err); }
+  .stats .ok { color: var(--ok); }
+  .legend { display: flex; gap: 16px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 12px; height: 8px; border-radius: 2px; display: inline-block; }
+  .sw.wav { background: linear-gradient(90deg, #7c5cff, #22d3ee); }
+  .sw.cut { background: rgba(248, 113, 113, 0.5); }
+  .sw.th { border-top: 2px dashed var(--warn); height: 0; }
+  .pad { padding: 14px 16px 0; margin-bottom: 8px; }
+  .cuts { max-height: 380px; overflow: auto; }
+  tr.off td { opacity: 0.45; }
+  .conf { height: 5px; background: var(--bg-2); border-radius: 99px; overflow: hidden; }
+  .conf div { height: 100%; background: var(--ok); }
+</style>

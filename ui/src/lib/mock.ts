@@ -1,0 +1,367 @@
+// Demo backend used only when the UI runs in a plain browser (no Tauri).
+// It simulates the reference laptop (i5-10300H, GTX 1650 Ti 4 GB, 32 GB RAM)
+// so every screen can be developed and previewed. Nothing here is a
+// measurement — real numbers come from the Rust backend and clipflow-bench.
+
+import type {
+  AppSettings, Camera, CutProposal, ModelStatus, MulticamRules, ProcessingParams, Shot, SilenceParams,
+  SilenceResult, SpeakerTurn, SystemInfo, TaskInfo,
+} from "./types";
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+type Listener = (p: any) => void;
+const listeners = new Map<string, Listener[]>();
+
+function emit(ev: string, payload: unknown) {
+  for (const l of listeners.get(ev) ?? []) l(payload);
+}
+
+export async function mockListen(ev: string, cb: Listener) {
+  const list = listeners.get(ev) ?? [];
+  list.push(cb);
+  listeners.set(ev, list);
+  return () => listeners.set(ev, (listeners.get(ev) ?? []).filter((x) => x !== cb));
+}
+
+let picks = 0;
+const demoFiles = ["D:/Podcast/E042/cam_wide.mp4", "D:/Podcast/E042/cam_anna.mp4", "D:/Podcast/E042/cam_boris.mp4", "D:/Podcast/E042/mic_anna.wav", "D:/Podcast/E042/mic_boris.wav"];
+export async function mockPick() {
+  return demoFiles[picks++ % demoFiles.length];
+}
+export async function mockSave(p: string) {
+  return `D:/Podcast/E042/${p}`;
+}
+
+// ---------------------------------------------------------------- system
+
+const reasons = {
+  eco: ["CPU budget 2 of 8 threads (4 physical cores).", "GPU disabled for this profile; CPU inference."],
+  balanced: ["CPU budget 4 of 8 threads (4 physical cores).", "CUDA selected: 3796 MB VRAM free."],
+  performance: ["CPU budget 6 of 8 threads (4 physical cores).", "CUDA preferred; CPU fallback on failure."],
+};
+
+function profile(p: "eco" | "balanced" | "performance"): ProcessingParams {
+  const base = {
+    eco: { cpu_thread_budget: 2, threads_per_inference: 2, max_concurrent_tasks: 1, gpu_policy: "off", gpu_backend: null, whisper_model: "small-q5_1", transcription_overlap_s: 1, audio_block_samples: 4096, analysis_window_ms: 30, cache_budget_bytes: 512 * MB, memory_budget_bytes: 2 * GB, min_free_system_ram_bytes: 6.4 * GB, model_idle_unload_s: 30, proxy_height: 540, live_multicam_preview: false, max_preview_streams: 1 },
+    balanced: { cpu_thread_budget: 4, threads_per_inference: 4, max_concurrent_tasks: 2, gpu_policy: "auto", gpu_backend: "cuda", whisper_model: "small-q5_1", transcription_overlap_s: 1.5, audio_block_samples: 16384, analysis_window_ms: 20, cache_budget_bytes: 2 * GB, memory_budget_bytes: 4 * GB, min_free_system_ram_bytes: 4 * GB, model_idle_unload_s: 120, proxy_height: 720, live_multicam_preview: true, max_preview_streams: 2 },
+    performance: { cpu_thread_budget: 6, threads_per_inference: 4, max_concurrent_tasks: 2, gpu_policy: "prefer", gpu_backend: "cuda", whisper_model: "large-v3-turbo-q5_0", transcription_overlap_s: 2, audio_block_samples: 65536, analysis_window_ms: 20, cache_budget_bytes: 8 * GB, memory_budget_bytes: 12 * GB, min_free_system_ram_bytes: 2.67 * GB, model_idle_unload_s: 600, proxy_height: 1080, live_multicam_preview: true, max_preview_streams: 4 },
+  }[p];
+  return { profile: p, max_concurrent_inference: 1, transcription_chunk_s: 30, reasons: reasons[p], ...base } as ProcessingParams;
+}
+
+const settings: AppSettings = {
+  profile: null,
+  overrides: { cpu_threads: null, max_concurrent_tasks: null, gpu_policy: null, whisper_model: null, chunk_seconds: null, chunk_overlap_seconds: null, memory_budget_mb: null, cache_budget_mb: null, proxy_height: null, live_multicam_preview: null },
+  processing_priority: "normal",
+  low_priority_consent: false,
+  ffmpeg_path: null,
+  model_dir: null,
+  cache_dir: null,
+  detect_on_startup: true,
+};
+
+function system(): SystemInfo {
+  const prof = settings.profile ?? "balanced";
+  return {
+    hardware: {
+      os: "windows",
+      os_version: "Windows 11 Home 24H2",
+      cpu: { model: "Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz", vendor: "GenuineIntel", arch: "x86_64", physical_cores: 4, logical_threads: 8, features: ["sse4.1", "avx", "avx2", "fma", "f16c"] },
+      memory: { total_bytes: 32 * GB, available_bytes: 21.4 * GB },
+      gpus: [
+        { name: "NVIDIA GeForce GTX 1650 Ti", vendor: "nvidia", vram_total_bytes: 4096 * MB, vram_free_bytes: 3796 * MB, driver_version: "566.36", integrated: false, source: "nvidia-smi" },
+        { name: "Intel(R) UHD Graphics", vendor: "intel", vram_total_bytes: 1024 * MB, vram_free_bytes: null, driver_version: "31.0.101.2125", integrated: true, source: "Win32_VideoController" },
+      ],
+      backends: [
+        { backend: "cpu", available_on_system: true, compiled_in: true, note: "Always available (baseline)." },
+        { backend: "cuda", available_on_system: true, compiled_in: true, note: "NVIDIA driver responded via nvidia-smi." },
+        { backend: "vulkan", available_on_system: true, compiled_in: false, note: "Vulkan loader found." },
+        { backend: "metal", available_on_system: false, compiled_in: false, note: "Metal is macOS-only." },
+      ],
+      storage: [{ mount: "C:\\", name: "NVMe SSD", total_bytes: 476 * GB, available_bytes: 182 * GB, removable: false }],
+      detected_at_unix: Date.now() / 1000,
+      warnings: [],
+    },
+    params: profile(prof),
+    recommended: "balanced",
+    all_profiles: [profile("eco"), profile("balanced"), profile("performance")],
+    settings: structuredClone(settings),
+    ffmpeg: "ffmpeg version 7.1 (bundled)",
+    whisper_available: true,
+    model_dir: "C:/Users/demo/AppData/Roaming/ClipFlow/data/models",
+    cache_dir: "C:/Users/demo/AppData/Local/ClipFlow/cache",
+    cache_size_bytes: 38 * MB,
+    version: "0.1.0",
+  };
+}
+
+// ---------------------------------------------------------------- tasks
+
+const tasks: TaskInfo[] = [];
+let nextId = 1;
+const timers = new Map<number, ReturnType<typeof setInterval>>();
+
+function submit(kind: string, title: string, ms: number, result: () => unknown, message = "Processing"): number {
+  const t: TaskInfo = { id: nextId++, kind, title, state: "running", progress: 0, message, error: null, attempts: 1, max_retries: 0, created_at: Date.now() / 1000, started_at: Date.now() / 1000, finished_at: null, elapsed_ms: null, result: null };
+  tasks.push(t);
+  emit("task", { ...t });
+  const start = performance.now();
+  const timer = setInterval(() => {
+    const f = Math.min(1, (performance.now() - start) / ms);
+    t.progress = f;
+    if (f >= 1) {
+      clearInterval(timer);
+      t.state = "completed";
+      t.message = "Done";
+      t.result = result();
+      t.finished_at = Date.now() / 1000;
+      t.elapsed_ms = Math.round(performance.now() - start);
+    }
+    emit("task", { ...t });
+  }, 120);
+  timers.set(t.id, timer);
+  return t.id;
+}
+
+// ---------------------------------------------------------------- audio
+
+const DUR = 2537.4; // 42 min podcast
+const WIN = 0.1;
+let envelope: number[] | null = null;
+function demoEnvelope(): number[] {
+  if (envelope) return envelope;
+  let seed = 42;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const out: number[] = [];
+  let t = 0;
+  while (t < DUR) {
+    const talk = 2 + rnd() * 9;
+    for (let i = 0; i < talk / WIN; i++) out.push(-22 + rnd() * 8 - (rnd() < 0.08 ? 14 : 0));
+    const pause = rnd() < 0.55 ? 0.15 + rnd() * 0.4 : 0.6 + rnd() * 2.6;
+    for (let i = 0; i < pause / WIN; i++) out.push(-58 + rnd() * 5 + (rnd() < 0.1 ? 14 : 0));
+    t += talk + pause;
+  }
+  return (envelope = out.slice(0, Math.round(DUR / WIN)));
+}
+
+function overview(points: number): number[] {
+  const e = demoEnvelope();
+  const step = e.length / points;
+  return Array.from({ length: points }, (_, i) => {
+    const sl = e.slice(Math.floor(i * step), Math.max(Math.floor((i + 1) * step), Math.floor(i * step) + 1));
+    return sl.reduce((a, b) => a + b, 0) / sl.length;
+  });
+}
+
+function percentile(v: number[], p: number) {
+  const s = [...v].sort((a, b) => a - b);
+  return s[Math.round((p / 100) * (s.length - 1))];
+}
+
+// Same algorithm as clipflow-core::silence::detect (simplified port for the demo).
+function detect(p: SilenceParams): SilenceResult {
+  const e = demoEnvelope();
+  const floor = percentile(e, 10);
+  const speech = percentile(e, 90);
+  const th = p.auto_threshold ? Math.min(floor + p.auto_margin_db, speech - 10) : p.threshold_db;
+  const runs: [number, number][] = [];
+  let s = -1;
+  e.forEach((d, i) => {
+    if (d < th && s < 0) s = i;
+    if (d >= th && s >= 0) {
+      runs.push([s, i]);
+      s = -1;
+    }
+  });
+  if (s >= 0) runs.push([s, e.length]);
+  const merged: [number, number][] = [];
+  let breaths = 0;
+  for (const r of runs) {
+    const last = merged[merged.length - 1];
+    if (last) {
+      const gap = r[0] - last[1];
+      const peak = Math.max(...e.slice(last[1], r[0]));
+      const isBreath = gap * WIN * 1000 <= p.breath_max_ms && peak < th + p.breath_band_db;
+      if (p.keep_breaths && isBreath) breaths++;
+      else if (gap * WIN * 1000 <= p.merge_gap_ms) {
+        last[1] = r[1];
+        continue;
+      }
+    }
+    merged.push([...r]);
+  }
+  const proposals: CutProposal[] = [];
+  for (const [a, b] of merged) {
+    if ((b - a) * WIN * 1000 < p.min_silence_ms) continue;
+    const cs = a === 0 ? 0 : a * WIN + p.padding_ms / 1000;
+    const ce = b >= e.length ? DUR : b * WIN - p.padding_ms / 1000;
+    if (ce - cs < 0.05) continue;
+    const mean = e.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
+    proposals.push({ id: proposals.length, start_s: cs, end_s: ce, kind: "silence", mean_db: mean, confidence: 0.5 + Math.min(0.5, Math.max(0, (th - mean) / 24)), accepted: true });
+  }
+  return { duration_s: DUR, threshold_db: th, noise_floor_db: floor, speech_level_db: speech, proposals, total_cut_s: proposals.reduce((x, c) => x + c.end_s - c.start_s, 0), breaths_kept: breaths };
+}
+
+function turns(): SpeakerTurn[] {
+  const out: SpeakerTurn[] = [];
+  let t = 0;
+  let i = 0;
+  let seed = 9;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  while (t < DUR) {
+    const len = 0.6 + rnd() * 18;
+    const overlap = rnd() < 0.05;
+    const who = i % 2 === 0 ? "Anna" : "Boris";
+    out.push({ start_s: t, end_s: Math.min(DUR, t + len), speaker: who, confidence: overlap ? 0.3 : 0.55 + rnd() * 0.45, overlap_with: overlap ? [who === "Anna" ? "Boris" : "Anna"] : [], manual: false });
+    t += len + rnd() * 0.4;
+    i++;
+  }
+  return out;
+}
+
+function decide(ts: SpeakerTurn[], cams: Camera[], r: MulticamRules, dur: number) {
+  const wide = cams.find((c) => c.role.type === "wide")?.id;
+  const close = (s: string) => cams.find((c) => c.role.type === "closeup" && c.role.speakers.includes(s))?.id;
+  const shots: Shot[] = [];
+  let cur = { start_s: 0, end_s: dur, camera_id: close(ts[0]?.speaker) ?? wide ?? cams[0].id, reason: "start", speaker: null } as Shot;
+  for (const t of ts) {
+    if (t.end_s - t.start_s < r.min_turn_s) continue;
+    const cam = t.overlap_with.length ? (r.on_overlap === "wide" ? wide : undefined) : close(t.speaker) ?? wide;
+    if (!cam || cam === cur.camera_id) continue;
+    const cut = Math.max(t.start_s - r.lead_in_s, cur.start_s + r.min_shot_s);
+    if (cut >= t.end_s || cut >= dur - 0.5) continue;
+    cur.end_s = cut;
+    shots.push(cur);
+    cur = { start_s: cut, end_s: dur, camera_id: cam, reason: t.overlap_with.length ? "overlap" : "speaker", speaker: t.speaker };
+  }
+  shots.push(cur);
+  const screen: [string, number][] = cams.map((c) => [c.id, shots.filter((s) => s.camera_id === c.id).reduce((a, s) => a + s.end_s - s.start_s, 0)]);
+  return { shots, switches: shots.length - 1, average_shot_s: dur / shots.length, screen_time: screen, warnings: [] };
+}
+
+const models: ModelStatus[] = [
+  ["tiny-q5_1", "Whisper Tiny (Q5_1)", 32152673, 150, 200, "Q5_1", "Poor", "Smoke tests and very weak machines only.", false],
+  ["base-q5_1", "Whisper Base (Q5_1)", 59707625, 250, 300, "Q5_1", "Weak", "Eco fallback for machines with < 8 GB RAM.", false],
+  ["small-q5_1", "Whisper Small (Q5_1)", 190085487, 600, 700, "Q5_1", "Usable", "Primary Balanced model under evaluation.", true],
+  ["small-q8_0", "Whisper Small (Q8_0)", 264464607, 700, 800, "Q8_0", "Usable", "Slightly more accurate than Q5_1, more memory.", false],
+  ["medium-q5_0", "Whisper Medium (Q5_0)", 539212467, 1300, 1500, "Q5_0", "Good", "Slow on CPU; prefer large-v3-turbo with a GPU.", false],
+  ["large-v3-turbo-q5_0", "Whisper Large v3 Turbo (Q5_0)", 574041195, 1500, 1800, "Q5_0", "Best", "Performance profile with a supported GPU.", false],
+].map(([id, display_name, size, ram, vram, q, sk, notes, inst]) => ({
+  id, display_name, file_name: `ggml-${id}.bin`, size_bytes: size, sha256: "", est_ram_bytes: (ram as number) * MB, est_vram_bytes: (vram as number) * MB,
+  quantization: q, slovak_quality: sk, license: "MIT", notes, installed: inst, path: inst ? `models/ggml-${id}.bin` : null,
+})) as ModelStatus[];
+
+const segs = [
+  "Dobrý deň, vitajte pri ďalšej epizóde nášho podcastu.",
+  "Dnes sa budeme rozprávať o strihaní videa na slabších počítačoch.",
+  "Mnohí z vás píšu, že im Premiere pri dlhých nahrávkach seká.",
+  "Presne preto sme začali hľadať spôsob, ako si prácu rozdeliť.",
+  "Najprv necháme program nájsť ticho a navrhnúť strihy.",
+  "Potom už len skontrolujeme návrhy a exportujeme ich do strižne.",
+  "A čo multikamera? To býva na notebooku najťažšie.",
+  "Rozhodnutia o strihu sa robia z mikrofónov, video sa vôbec nedekóduje.",
+];
+
+// ---------------------------------------------------------------- dispatcher
+
+export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
+  await new Promise((r) => setTimeout(r, 30));
+  const r = ((): unknown => {
+    switch (cmd) {
+      case "get_system":
+      case "detect_hardware":
+        return system();
+      case "update_settings":
+        Object.assign(settings, a.settings);
+        return system();
+      case "list_tasks":
+        return tasks.map((t) => ({ ...t }));
+      case "cancel_task": {
+        const t = tasks.find((x) => x.id === a.id);
+        if (t && t.state === "running") {
+          clearInterval(timers.get(t.id));
+          t.state = "cancelled";
+          t.message = "Cancelled";
+          emit("task", { ...t });
+        }
+        return true;
+      }
+      case "clear_finished_tasks":
+        tasks.splice(0, tasks.length, ...tasks.filter((t) => t.state === "running" || t.state === "queued"));
+        return null;
+      case "model_host_status":
+        return { loaded_model: null, backend: null, idle_s: null, last_load_ms: null, notes: [] };
+      case "unload_model":
+        return false;
+      case "clear_cache":
+        return 38 * MB;
+      case "probe_media":
+        return { path: a.path, duration_s: DUR, format: "mov,mp4", size_bytes: 3.1 * GB, audio: [{ index: 0, codec: "aac", channels: 2, sample_rate: 48000, language: null }], video: { codec: "h264", width: 3840, height: 2160, fps_num: 25, fps_den: 1, start_timecode: null } };
+      case "start_audio_analysis":
+        return submit("audio_analysis", `Analyze audio · ${a.audio.path.split("/").pop()}`, 2200, () => ({
+          envelope_key: "demo", duration_s: DUR, window_ms: 100, overview: overview(1600),
+          media: { path: a.audio.path, duration_s: DUR, format: "mov,mp4", size_bytes: 3.1 * GB, audio: [{ index: 0, codec: "aac", channels: 2, sample_rate: 48000, language: null }], video: { codec: "h264", width: 3840, height: 2160, fps_num: 25, fps_den: 1, start_timecode: null } },
+        }), "Analyzing audio");
+      case "detect_silence":
+        return detect(a.params);
+      case "export_silence":
+      case "export_multicam":
+        return a.req.output;
+      case "export_srt":
+        return a.output;
+      case "start_transcription":
+        return submit("transcription", `Transcribe · ${a.req.audio.path.split("/").pop()}`, 4000, () => ({
+          segments: segs.map((text, i) => ({ start_s: i * 6.2, end_s: i * 6.2 + 5.6, text, confidence: 0.82 + (i % 3) * 0.05, speaker: null })),
+          language: "sk", model: "small-q5_1", backend: "cuda", chunks_total: 86, chunks_skipped_silent: 3, chunks_resumed: 0, audio_s: DUR, inference_s: 0, speed_factor: 0,
+        }), "Transcribing");
+      case "list_models":
+        return models;
+      case "download_model": {
+        const m = models.find((x) => x.id === a.id)!;
+        return submit("model_download", `Download · ${m.display_name}`, 3500, () => {
+          m.installed = true;
+          return {};
+        }, "Downloading");
+      }
+      case "delete_model":
+        models.find((x) => x.id === a.id)!.installed = false;
+        return null;
+      case "start_mic_diarization": {
+        const ts = turns();
+        return submit("diarization", "Speaker activity (microphones)", 2500, () => ({ turns: ts, duration_s: DUR, stats: [["Anna", 1180], ["Boris", 1103]] }), "Analyzing microphones");
+      }
+      case "start_sync_analysis":
+        return submit("sync_analysis", "Sync analysis", 1500, () => ({ offset_s: 1.84, confidence: 0.91, resolution_s: 0.02 }), "Correlating");
+      case "decide_multicam":
+        return decide(a.turns, a.cameras, a.rules, a.durationS ?? a.duration_s);
+      case "start_proxy":
+        return submit("proxy_generation", `Proxy 720p · ${String(a.path).split("/").pop()}`, 3000, () => ({ proxy: "proxy.mp4", cached: false }), "Encoding proxy");
+      case "start_benchmark":
+        return submit("benchmark", "Benchmark", 3000, () => null, "Running");
+      case "list_benchmarks":
+        return [];
+      case "resources":
+        return null;
+    }
+    throw new Error(`demo backend: unknown command ${cmd}`);
+  })();
+  return r as T;
+}
+
+// Fake resource stream.
+if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
+  let t = 0;
+  setInterval(() => {
+    t++;
+    const busy = tasks.some((x) => x.state === "running");
+    emit("resources", {
+      process_rss_bytes: (busy ? 610 : 142) * MB + Math.sin(t / 3) * 12 * MB,
+      process_cpu_percent: busy ? 290 + Math.sin(t) * 40 : 1.5 + Math.random(),
+      system_cpu_percent: busy ? 48 + Math.sin(t) * 6 : 9 + Math.random() * 3,
+      system_total_bytes: 32 * GB,
+      system_available_bytes: 21.4 * GB - (busy ? 0.6 * GB : 0),
+      pressure: "normal",
+    });
+  }, 1000);
+}

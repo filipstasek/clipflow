@@ -109,15 +109,17 @@ pub fn resolve(profile: PerformanceProfile, hw: &HardwareInfo, ov: &ProfileOverr
     let low_ram = ram < 6 * GB;
 
     // --- CPU threads ----------------------------------------------------
+    // Keep one physical core free on machines without SMT so the editor
+    // (Premiere / Resolve) stays responsive.
+    let balanced_threads = {
+        let t = if logical == physical && physical > 2 { physical - 1 } else { physical };
+        t.clamp(2, 8).min(logical)
+    };
     let cpu_thread_budget = match profile {
         Eco => (physical / 2).clamp(1, 4),
-        Balanced => {
-            // Keep one physical core free on machines without SMT so the
-            // editor (Premiere / Resolve) stays responsive.
-            let t = if logical == physical && physical > 2 { physical - 1 } else { physical };
-            t.clamp(2, 8).min(logical)
-        }
-        Performance => logical.saturating_sub(2).clamp(2, 16),
+        Balanced => balanced_threads,
+        // Never below Balanced, even on small CPUs.
+        Performance => logical.saturating_sub(2).clamp(2, 16).max(balanced_threads),
     };
     reasons.push(format!(
         "CPU budget {cpu_thread_budget} of {logical} threads ({physical} physical cores)."
@@ -418,6 +420,16 @@ mod tests {
         assert_eq!(p.whisper_model, "base-q5_1");
         assert_eq!(p.max_concurrent_tasks, 1);
         assert_eq!(p.cpu_thread_budget, 1);
+    }
+
+    #[test]
+    fn performance_never_has_fewer_threads_than_balanced() {
+        for (threads, cores) in [(2, 2), (4, 4), (4, 2), (8, 4), (16, 8)] {
+            let hw = machine(threads, cores, 16, None, false);
+            let b = resolve(PerformanceProfile::Balanced, &hw, &Default::default());
+            let p = resolve(PerformanceProfile::Performance, &hw, &Default::default());
+            assert!(p.cpu_thread_budget >= b.cpu_thread_budget, "{threads}t/{cores}c");
+        }
     }
 
     #[test]

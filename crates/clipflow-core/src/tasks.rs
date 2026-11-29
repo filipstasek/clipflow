@@ -137,6 +137,11 @@ impl TaskContext {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    /// Shared cancel flag, for engines that need an owned handle (whisper abort).
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
     /// The raw cancel flag, for APIs that poll an `AtomicBool`.
     pub fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel

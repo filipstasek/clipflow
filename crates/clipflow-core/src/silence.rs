@@ -61,7 +61,8 @@ impl ActivityEnvelope {
         v[idx.min(v.len() - 1)]
     }
 
-    /// Down-sampled peak envelope for drawing a waveform overview.
+    /// Down-sampled envelope for drawing a waveform overview (mean level per
+    /// bucket, so pauses remain visible even for multi-hour files).
     pub fn overview(&self, points: usize) -> Vec<f32> {
         if self.db.is_empty() || points == 0 {
             return Vec::new();
@@ -71,7 +72,7 @@ impl ActivityEnvelope {
             .map(|i| {
                 let a = (i as f64 * step) as usize;
                 let b = (((i + 1) as f64 * step) as usize).clamp(a + 1, self.db.len());
-                self.db[a..b].iter().copied().fold(FLOOR_DB, f32::max)
+                self.db[a..b].iter().sum::<f32>() / (b - a) as f32
             })
             .collect()
     }

@@ -1,0 +1,138 @@
+<script lang="ts">
+  import { app, errText } from "../lib/store.svelte";
+  import { call, pickFolder } from "../lib/api";
+  import { bytes, title } from "../lib/format";
+  import Icon from "../lib/Icon.svelte";
+  import type { AppSettings, GpuPolicy, SystemInfo } from "../lib/types";
+
+  const sys = $derived(app.system!);
+  const p = $derived(sys.params);
+  let draft = $state<AppSettings>(structuredClone($state.snapshot(app.system!.settings)));
+  const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(sys.settings));
+  const o = $derived(draft.overrides);
+
+  async function save() {
+    try {
+      app.system = await call<SystemInfo>("update_settings", { settings: $state.snapshot(draft) });
+      draft = structuredClone($state.snapshot(app.system.settings));
+      app.notify("Settings saved — profile parameters updated", "ok");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    }
+  }
+
+  function resetOverrides() {
+    for (const k of Object.keys(draft.overrides)) (draft.overrides as any)[k] = null;
+  }
+
+  async function clearCache() {
+    const freed = await call<number>("clear_cache");
+    app.notify(`Freed ${bytes(freed)}`, "ok");
+    app.refreshSystem();
+  }
+
+  async function unload() {
+    const did = await call<boolean>("unload_model");
+    app.notify(did ? "Model released from memory" : "No model was loaded", "info");
+  }
+
+  function num(v: string): number | null {
+    const n = parseFloat(v);
+    return isNaN(n) ? null : n;
+  }
+</script>
+
+<div class="page">
+  <div class="page-head">
+    <div class="grow">
+      <h1>Settings</h1>
+      <p class="sub">Overrides apply on top of the {title(p.profile)} profile. Empty = use the profile value.</p>
+    </div>
+    <button class="btn ghost" onclick={() => (draft = structuredClone($state.snapshot(sys.settings)))} disabled={!dirty}>Discard</button>
+    <button class="btn primary" onclick={save} disabled={!dirty}><Icon name="check" size={15} /> Save</button>
+  </div>
+
+  <div class="grid g2" style="align-items:start">
+    <div class="card">
+      <div class="card-head"><h2>Processing limits</h2><button class="btn sm ghost" onclick={resetOverrides}>Reset to profile</button></div>
+      <div class="form">
+        <div class="lab">CPU threads<span class="muted small">Profile: {p.cpu_thread_budget} of {sys.hardware.cpu.logical_threads}</span></div>
+        <input type="number" min="1" max={sys.hardware.cpu.logical_threads} placeholder={String(p.cpu_thread_budget)} value={o.cpu_threads ?? ""} oninput={(e) => (o.cpu_threads = num(e.currentTarget.value))} />
+
+        <div class="lab">Parallel tasks<span class="muted small">Profile: {p.max_concurrent_tasks}</span></div>
+        <input type="number" min="1" max="8" placeholder={String(p.max_concurrent_tasks)} value={o.max_concurrent_tasks ?? ""} oninput={(e) => (o.max_concurrent_tasks = num(e.currentTarget.value))} />
+
+        <div class="lab">GPU acceleration<span class="muted small">Always falls back to CPU</span></div>
+        <div class="seg">
+          {#each [[null, "Profile"], ["off", "Off"], ["auto", "Auto"], ["prefer", "Prefer"]] as [v, lab]}
+            <button class:on={o.gpu_policy === v} onclick={() => (o.gpu_policy = v as GpuPolicy | null)}>{lab}</button>
+          {/each}
+        </div>
+
+        <div class="lab">Memory budget<span class="muted small">Profile: {bytes(p.memory_budget_bytes, 0)}</span></div>
+        <div class="row"><input type="number" min="512" step="256" placeholder={String(Math.round(p.memory_budget_bytes / 1048576))} value={o.memory_budget_mb ?? ""} oninput={(e) => (o.memory_budget_mb = num(e.currentTarget.value))} /><span class="muted small">MB</span></div>
+
+        <div class="lab">Cache budget<span class="muted small">Profile: {bytes(p.cache_budget_bytes, 0)}</span></div>
+        <div class="row"><input type="number" min="64" step="64" placeholder={String(Math.round(p.cache_budget_bytes / 1048576))} value={o.cache_budget_mb ?? ""} oninput={(e) => (o.cache_budget_mb = num(e.currentTarget.value))} /><span class="muted small">MB</span></div>
+
+        <div class="lab">Transcription chunk<span class="muted small">Profile: {p.transcription_chunk_s} s / {p.transcription_overlap_s} s overlap</span></div>
+        <div class="row">
+          <input type="number" min="5" max="30" placeholder={String(p.transcription_chunk_s)} value={o.chunk_seconds ?? ""} oninput={(e) => (o.chunk_seconds = num(e.currentTarget.value))} /><span class="muted small">s</span>
+          <input type="number" min="0" max="7" step="0.5" placeholder={String(p.transcription_overlap_s)} value={o.chunk_overlap_seconds ?? ""} oninput={(e) => (o.chunk_overlap_seconds = num(e.currentTarget.value))} /><span class="muted small">s overlap</span>
+        </div>
+
+        <div class="lab">Proxy resolution<span class="muted small">Profile: {p.proxy_height}p</span></div>
+        <select value={o.proxy_height ?? ""} onchange={(e) => (o.proxy_height = num(e.currentTarget.value))}>
+          <option value="">Profile ({p.proxy_height}p)</option>
+          {#each [360, 540, 720, 1080] as h}<option value={h}>{h}p</option>{/each}
+        </select>
+
+        <div class="lab">Live multicam preview<span class="muted small">Decisions never need it</span></div>
+        <select value={o.live_multicam_preview == null ? "" : String(o.live_multicam_preview)} onchange={(e) => (o.live_multicam_preview = e.currentTarget.value === "" ? null : e.currentTarget.value === "true")}>
+          <option value="">Profile ({p.live_multicam_preview ? "on" : "off"})</option><option value="true">On</option><option value="false">Off</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="col" style="gap:16px">
+      <div class="card">
+        <div class="card-head"><h2>Sharing the machine with your editor</h2></div>
+        <div class="col">
+          <p class="small" style="color:var(--text-2)">Lower ClipFlow's processing priority so Premiere Pro or DaVinci Resolve stay responsive. Only ClipFlow's own worker threads and its FFmpeg processes are affected — never other applications or system settings.</p>
+          <label class="switch"><input type="checkbox" bind:checked={draft.low_priority_consent} /><span class="track"></span>I allow ClipFlow to lower the priority of its own processing</label>
+          <div class="seg" style="align-self:flex-start;opacity:{draft.low_priority_consent ? 1 : 0.45}">
+            <button class:on={draft.processing_priority === "normal"} disabled={!draft.low_priority_consent} onclick={() => (draft.processing_priority = "normal")}>Normal</button>
+            <button class:on={draft.processing_priority === "low"} disabled={!draft.low_priority_consent} onclick={() => (draft.processing_priority = "low")}>Below normal</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Tools & storage</h2></div>
+        <div class="col">
+          <label class="field">FFmpeg executable (blank = bundled / PATH)
+            <input type="text" placeholder={sys.ffmpeg ?? "not found"} value={draft.ffmpeg_path ?? ""} oninput={(e) => (draft.ffmpeg_path = e.currentTarget.value || null)} />
+          </label>
+          <label class="field">Model folder
+            <div class="row"><input class="grow" type="text" value={draft.model_dir ?? sys.model_dir} readonly /><button class="btn sm" onclick={async () => { const f = await pickFolder("Model folder"); if (f) draft.model_dir = f; }}><Icon name="folder" size={13} /></button></div>
+          </label>
+          <label class="field">Cache folder ({bytes(sys.cache_size_bytes)} used)
+            <div class="row"><input class="grow" type="text" value={draft.cache_dir ?? sys.cache_dir} readonly /><button class="btn sm" onclick={async () => { const f = await pickFolder("Cache folder"); if (f) draft.cache_dir = f; }}><Icon name="folder" size={13} /></button></div>
+          </label>
+          <label class="switch small"><input type="checkbox" bind:checked={draft.detect_on_startup} /><span class="track"></span>Detect hardware on every start</label>
+          <div class="row" style="margin-top:4px">
+            <button class="btn sm" onclick={clearCache}><Icon name="trash" size={13} /> Clear cache</button>
+            <button class="btn sm" onclick={unload}><Icon name="memory" size={13} /> Release model memory</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted small">ClipFlow {sys.version} · {sys.ffmpeg ?? "FFmpeg not found"}</p>
+    </div>
+  </div>
+</div>
+
+<style>
+  .form { display: grid; grid-template-columns: 1fr auto; gap: 14px 16px; align-items: center; }
+  .form > .lab { display: flex; flex-direction: column; font-size: 13px; }
+  .form select { width: 170px; }
+</style>

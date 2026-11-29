@@ -1,0 +1,22 @@
+<script lang="ts">
+  import type { TaskInfo } from "../types";
+  import { call } from "../api";
+  import Icon from "../Icon.svelte";
+  let { task }: { task: TaskInfo | undefined } = $props();
+</script>
+
+{#if task && (task.state === "running" || task.state === "queued")}
+  <div class="pr">
+    <div class="row">
+      <span class="small">{task.message}</span>
+      <span class="spacer"></span>
+      <span class="mono muted">{Math.round(task.progress * 100)}%</span>
+      <button class="btn sm ghost" title="Cancel" onclick={() => call("cancel_task", { id: task.id })}><Icon name="x" size={14} /> Cancel</button>
+    </div>
+    <div class="progress"><div style="width:{task.progress * 100}%"></div></div>
+  </div>
+{/if}
+
+<style>
+  .pr { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+</style>

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/clipflow-core", "crates/clipflow-bench"]
+members = ["crates/clipflow-core", "crates/clipflow-bench", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
