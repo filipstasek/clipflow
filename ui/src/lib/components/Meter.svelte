@@ -3,7 +3,7 @@
     label: string; value: number; max: number; text: string; sub?: string; warnAt?: number; errAt?: number;
   } = $props();
   const f = $derived(max > 0 ? Math.min(1, Math.max(0, value / max)) : 0);
-  const color = $derived(f >= errAt ? "var(--err)" : f >= warnAt ? "var(--warn)" : "var(--accent-2)");
+  const color = $derived(f >= errAt ? "var(--err)" : f >= warnAt ? "var(--warn)" : "var(--text-2)");
 </script>
 
 <div class="meter">

@@ -10,7 +10,8 @@
   import type { BridgeStatus, Camera, ExportTarget, MulticamPlan, MulticamSuggestion, Shot, SpeakerTurn } from "../lib/types";
   import { onMount } from "svelte";
 
-  const COLORS = ["#7c5cff", "#22d3ee", "#f59e0b", "#34d399", "#f472b6", "#60a5fa"];
+  // Camera series: distinct but calm hues; the wide shot usually sits first and reads neutral.
+  const COLORS = ["#8e8e93", "#e8a33d", "#4fb3a9", "#7a9cc6", "#d47a8a", "#9bb37a"];
   const p = $derived(app.system!.params);
   const task = $derived(app.task(s.taskId));
   const busy = $derived(task?.state === "running" || task?.state === "queued");
@@ -234,9 +235,7 @@
     <div class="card">
       <div class="card-head">
         <h2>Edit decisions</h2>
-        <span class="badge">{s.plan.shots.length} shots</span>
-        <span class="badge">{s.plan.switches} switches</span>
-        <span class="badge">avg {s.plan.average_shot_s.toFixed(1)} s</span>
+        <span class="mono small muted">{s.plan.shots.length} shots · {s.plan.switches} switches · avg {s.plan.average_shot_s.toFixed(1)} s</span>
         {#if s.overrides.length}<button class="btn sm ghost" onclick={() => { s.overrides = []; replanNow(); }}>Clear {s.overrides.length} overrides</button>{/if}
         <div class="seg">
           {#each [[60, "1 min"], [120, "2 min"], [600, "10 min"], [0, "All"]] as [len, lab]}
@@ -248,7 +247,7 @@
       {#each s.plan.warnings as w}<div class="callout warn" style="margin-bottom:10px"><Icon name="alert" /> {w}</div>{/each}
 
       <div class="tl">
-        <div class="lane-label">Camera</div>
+        <div class="lane-label">Cameras</div>
         <div class="lane">
           {#each inView(s.plan.shots) as sh}
             <button class="shot" class:manual={sh.reason === "manual"} class:sel={selected === sh} style="{pos(sh.start_s, sh.end_s)};background:{camColor(sh.camera_id)}" title="{s.cameras.find((c) => c.id === sh.camera_id)?.name} · {clock(sh.start_s)}–{clock(sh.end_s)} · {sh.reason}" onclick={() => (selected = sh)}>
@@ -319,14 +318,14 @@
 </div>
 
 <style>
-  .editor { display: flex; align-items: center; gap: 14px; background: linear-gradient(90deg, rgba(124, 92, 255, 0.1), var(--panel) 60%); }
-  .eico { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; }
+  .editor { display: flex; align-items: center; gap: 16px; }
+  .eico { color: var(--muted); display: grid; place-items: center; flex: none; }
   .editor h2 { margin-bottom: 3px; }
   .cam { display: flex; align-items: center; gap: 8px; }
   .swatch { width: 20px; height: 20px; border-radius: 6px; flex: none; display: grid; place-items: center; color: #0d0f13; }
   .swatch.sm { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
   .tl { display: grid; grid-template-columns: 64px 1fr; gap: 6px 10px; align-items: center; }
-  .lane-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .lane-label { font-size: 12px; color: var(--muted); }
   .lane { position: relative; height: 40px; background: var(--bg-2); border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
   .lane.thin { height: 16px; }
   .shot { position: absolute; top: 0; bottom: 0; border: 0; border-right: 1px solid var(--bg); padding: 0 6px; cursor: pointer; color: #0b0d11; font-size: 11px; font-weight: 600; overflow: hidden; text-align: left; opacity: 0.92; }

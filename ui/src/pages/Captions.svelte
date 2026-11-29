@@ -141,7 +141,7 @@
         <div class="card flush">
           <div class="card-head pad">
             <h2>Captions</h2>
-            <span class="badge">{s.captions.length}</span>
+            <span class="mono small muted">{s.captions.length}</span>
           </div>
           <div class="caps">
             {#each s.captions as c}
@@ -226,7 +226,7 @@
   @media (max-width: 1300px) { .presets { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .preset { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); cursor: pointer; color: var(--text); text-align: left; }
   .preset:hover { border-color: var(--border-2); }
-  .preset.on { border-color: var(--accent); background: linear-gradient(180deg, rgba(124, 92, 255, 0.1), var(--panel) 80%); }
+  .preset.on { border-color: rgba(232, 163, 61, 0.55); background: var(--panel-3); }
   .pinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .pinfo b { font-size: 12.5px; }
   .pinfo span { font-size: 11px; line-height: 1.35; }
@@ -236,8 +236,8 @@
   .caps { max-height: 360px; overflow: auto; }
   .caprow { display: flex; gap: 14px; width: 100%; text-align: left; padding: 8px 16px; background: transparent; border: 0; border-bottom: 1px solid var(--border); color: var(--text); cursor: pointer; align-items: baseline; }
   .caprow:hover { background: rgba(255, 255, 255, 0.02); }
-  .caprow.on { background: var(--accent-soft); }
-  .ts { color: var(--accent-2); font-size: 12px; min-width: 66px; }
+  .caprow.on { background: var(--panel-3); box-shadow: inset 2px 0 0 var(--accent); }
+  .ts { color: var(--muted); font-size: 12px; min-width: 66px; }
   .swatches { display: flex; gap: 6px; }
   .sw { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3); }
   .sw.on { border-color: var(--accent); }

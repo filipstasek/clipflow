@@ -63,19 +63,19 @@
   <!-- Hardware -->
   <div class="grid g4">
     <div class="card hw">
-      <div class="hw-head"><span class="ico"><Icon name="cpu" /></span><span class="section-title">Processor</span></div>
+      <div class="hw-head"><Icon name="cpu" size={16} /><span>Processor</span></div>
       <div class="big">{hw.cpu.model.replace(/\(R\)|\(TM\)|CPU|@.*$/g, "").replace(/\s+/g, " ").trim()}</div>
       <div class="muted small">{hw.cpu.physical_cores ?? "?"} cores · {hw.cpu.logical_threads} threads · {hw.cpu.arch}</div>
       <div class="chips">{#each hw.cpu.features as f}<span class="badge">{f.toUpperCase()}</span>{/each}</div>
     </div>
     <div class="card hw">
-      <div class="hw-head"><span class="ico"><Icon name="memory" /></span><span class="section-title">Memory</span></div>
+      <div class="hw-head"><Icon name="memory" size={16} /><span>Memory</span></div>
       <div class="big num">{bytes(hw.memory.total_bytes, 0)}</div>
       <div class="muted small">{bytes(res?.system_available_bytes ?? hw.memory.available_bytes)} available now</div>
       {#if hw.storage[0]}<div class="muted small">Disk {hw.storage[0].mount}: {bytes(hw.storage[0].available_bytes, 0)} free</div>{/if}
     </div>
     <div class="card hw">
-      <div class="hw-head"><span class="ico"><Icon name="gpu" /></span><span class="section-title">Graphics</span></div>
+      <div class="hw-head"><Icon name="gpu" size={16} /><span>Graphics</span></div>
       {#if gpu}
         <div class="big">{gpu.name.replace("NVIDIA ", "")}</div>
         <div class="muted small">
@@ -88,7 +88,7 @@
       {/if}
     </div>
     <div class="card hw">
-      <div class="hw-head"><span class="ico"><Icon name="zap" /></span><span class="section-title">Inference backends</span></div>
+      <div class="hw-head"><Icon name="zap" size={16} /><span>Inference backends</span></div>
       <div class="backends">
         {#each hw.backends as b}
           {@const s = backendState(b)}
@@ -116,10 +116,9 @@
         {@const on = prof.profile === p.profile}
         <button class="prof" class:on onclick={() => setProfile(prof.profile)}>
           <div class="row">
-            <span class="pico"><Icon name={meta[prof.profile].icon} size={18} /></span>
+            <Icon name={meta[prof.profile].icon} size={16} />
             <h3 class="grow">{title(prof.profile)}</h3>
-            {#if prof.profile === sys.recommended}<span class="badge accent">Recommended</span>{/if}
-            {#if on}<span class="badge ok"><Icon name="check" size={12} />Active</span>{/if}
+            {#if on}<span class="badge accent">Active</span>{:else if prof.profile === sys.recommended}<span class="muted small">Recommended</span>{/if}
           </div>
           <p class="muted small blurb">{meta[prof.profile].blurb}</p>
           <dl>
@@ -144,7 +143,7 @@
   <!-- Live resources -->
   <div class="grid g2">
     <div class="card">
-      <div class="card-head"><h2>ClipFlow resource use</h2><span class="badge">live</span></div>
+      <div class="card-head"><h2>ClipFlow resource use</h2><span class="muted small mono">1 s</span></div>
       {#if res}
         <div class="col" style="gap:14px">
           <Meter label="Memory (ClipFlow)" value={res.process_rss_bytes} max={p.memory_budget_bytes} text="{bytes(res.process_rss_bytes)} / {bytes(p.memory_budget_bytes, 0)}" sub="Soft budget from the profile — new tasks wait when exceeded." />
@@ -177,18 +176,17 @@
 
 <style>
   .hw { display: flex; flex-direction: column; gap: 6px; }
-  .hw-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-  .ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: #a896ff; }
-  .big { font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .hw-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+  .big { font-size: 15px; font-weight: 500; line-height: 1.3; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-  .chips .badge { height: 19px; font-size: 10.5px; font-family: var(--mono); }
+  .chips .badge { height: 20px; font-size: 11px; font-family: var(--mono); color: var(--muted); }
   .backends { display: flex; flex-direction: column; gap: 6px; }
   .be { display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: 12px; }
-  .prof { text-align: left; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--radius); background: var(--panel-2); border: 1px solid var(--border); cursor: pointer; color: var(--text); transition: border-color 0.15s, background 0.15s; }
+  .prof { text-align: left; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--radius); background: var(--panel-2); border: 1px solid var(--border); cursor: pointer; color: var(--text); transition: border-color 140ms var(--ease), background-color 140ms var(--ease); }
+  .prof :global(svg) { color: var(--muted); }
   .prof:hover { border-color: var(--border-2); }
-  .prof.on { border-color: var(--accent); background: linear-gradient(180deg, rgba(124, 92, 255, 0.1), var(--panel-2) 70%); }
-  .pico { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--panel-3); color: var(--accent-2); }
-  .prof.on .pico { background: var(--accent); color: #fff; }
+  .prof.on { border-color: rgba(232, 163, 61, 0.55); background: var(--panel-3); }
+  .prof.on :global(svg) { color: var(--accent); }
   .blurb { min-height: 36px; }
   dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; margin: 0; font-size: 12px; }
   dt { color: var(--muted); }

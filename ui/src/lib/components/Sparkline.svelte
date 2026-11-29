@@ -1,5 +1,5 @@
 <script lang="ts">
-  let { values, max = 0, color = "var(--accent-2)", height = 36 }: { values: number[]; max?: number; color?: string; height?: number } = $props();
+  let { values, max = 0, color = "var(--text-2)", height = 36 }: { values: number[]; max?: number; color?: string; height?: number } = $props();
   const W = 240;
   const path = $derived.by(() => {
     if (values.length < 2) return "";

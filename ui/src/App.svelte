@@ -44,7 +44,7 @@
       <img src="/favicon.png" alt="" width="28" height="28" />
       <div>
         <div class="name">ClipFlow</div>
-        <div class="ver">offline editing assistant</div>
+        <div class="ver">Cuts, captions, multicam</div>
       </div>
     </div>
 
@@ -66,7 +66,7 @@
       {#if p}
         <button class="profile" onclick={() => (app.page = "overview")} title="Performance profile">
           <span class="section-title">Profile</span>
-          <span class="pname"><Icon name={p.profile === "eco" ? "leaf" : p.profile === "balanced" ? "scale" : "zap"} size={14} /> {title(p.profile)}</span>
+          <span class="pname">{title(p.profile)}</span>
           <span class="muted small">{p.gpu_backend ? p.gpu_backend.toUpperCase() : "CPU"} · {p.cpu_thread_budget} threads</span>
         </button>
       {/if}
@@ -108,27 +108,30 @@
 </div>
 
 <style>
-  .shell { display: grid; grid-template-columns: 228px 1fr; height: 100vh; }
-  aside { background: var(--bg-2); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 12px; gap: 18px; min-height: 0; }
-  .brand { display: flex; gap: 10px; align-items: center; padding: 2px 6px; }
-  .brand img { border-radius: 8px; }
-  .name { font-weight: 650; font-size: 15px; letter-spacing: -0.01em; }
-  .ver { font-size: 11px; color: var(--muted); }
+  .shell { display: grid; grid-template-columns: 240px 1fr; height: 100vh; }
+  aside { background: var(--bg-2); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 12px; gap: 24px; min-height: 0; }
+  .brand { display: flex; gap: 10px; align-items: center; padding: 0 8px; }
+  .brand img { border-radius: 6px; }
+  .name { font-weight: 500; font-size: 16px; }
+  .ver { font-size: 12px; color: var(--muted); }
   nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow: auto; }
-  .sep { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); padding: 14px 10px 6px; font-weight: 600; }
-  .nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--text-2); border-radius: var(--radius-sm); cursor: pointer; text-align: left; }
+  .sep { font-size: 12px; color: var(--muted); padding: 24px 10px 8px; }
+  .nav { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: 0; background: transparent; color: var(--text-2); border-radius: var(--radius-sm); cursor: pointer; text-align: left; transition: background-color 140ms var(--ease), color 140ms var(--ease); }
+  .nav :global(svg) { color: var(--muted); }
   .nav:hover { background: var(--panel); color: var(--text); }
-  .nav.on { background: var(--accent-soft); color: #fff; }
-  .nav.on :global(svg) { color: #a896ff; }
-  .count { background: var(--accent); color: #fff; font-size: 11px; border-radius: 99px; min-width: 19px; height: 19px; display: grid; place-items: center; padding: 0 5px; }
-  .foot { display: flex; flex-direction: column; gap: 10px; }
-  .profile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; color: var(--text); }
+  .nav.on { background: var(--panel-3); color: var(--text); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+  .nav.on :global(svg) { color: var(--text); }
+  .count { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+  .foot { display: flex; flex-direction: column; gap: 8px; }
+  .profile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; color: var(--text); }
   .profile:hover { border-color: var(--border-2); }
-  .pname { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .pname { font-weight: 500; }
   .live { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
   main { overflow: auto; min-width: 0; position: relative; }
-  .demo { display: flex; gap: 8px; align-items: center; font-size: 12px; color: #c9bdff; background: var(--accent-soft); border-bottom: 1px solid rgba(124, 92, 255, 0.25); padding: 7px 28px; }
+  .demo { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-2); background: var(--bg-2); border-bottom: 1px solid var(--border); padding: 8px 32px; }
   .toast { position: fixed; right: 20px; bottom: 20px; display: flex; gap: 9px; align-items: center; max-width: 460px; padding: 11px 14px; border-radius: var(--radius); background: var(--panel-3); border: 1px solid var(--border-2); box-shadow: var(--shadow); z-index: 50; }
+  .toast { animation: rise 300ms var(--ease); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   .toast.ok :global(svg) { color: var(--ok); }
   .toast.err { border-color: rgba(248, 113, 113, 0.4); }
   .toast.err :global(svg) { color: var(--err); }

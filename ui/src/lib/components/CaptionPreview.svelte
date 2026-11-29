@@ -72,10 +72,10 @@
 
 <style>
   .frame { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-2); flex: none; }
+  /* Stand-in for a video frame: one neutral tone shift plus a horizon, no colour washes. */
   .bg { position: absolute; inset: 0; background:
-      radial-gradient(circle at 30% 35%, rgba(124, 92, 255, 0.35), transparent 55%),
-      radial-gradient(circle at 75% 70%, rgba(34, 211, 238, 0.25), transparent 55%),
-      linear-gradient(160deg, #1d2230, #0c0e13); }
+      linear-gradient(180deg, transparent 58%, rgba(0, 0, 0, 0.35) 58%),
+      linear-gradient(180deg, #3a3a3e, #232325); }
   .cap { position: absolute; left: 6%; right: 6%; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.1em; }
   .line { line-height: 1.22; }
 </style>

@@ -28,10 +28,7 @@
     const mid = H / 2;
     // waveform
     const n = overview.length;
-    const grad = g.createLinearGradient(0, 0, width, 0);
-    grad.addColorStop(0, "#7c5cff");
-    grad.addColorStop(1, "#22d3ee");
-    g.fillStyle = grad;
+    g.fillStyle = "#a1a1a6";
     for (let i = 0; i < n; i++) {
       const db = Math.max(FLOOR, overview[i]);
       const a = (db - FLOOR) / -FLOOR;
@@ -44,14 +41,14 @@
     for (const c of cuts) {
       const x0 = (c.start_s / duration) * width;
       const x1 = (c.end_s / duration) * width;
-      g.fillStyle = c.accepted ? "rgba(248,113,113,0.42)" : "rgba(148,163,184,0.12)";
+      g.fillStyle = c.accepted ? "rgba(229,72,77,0.5)" : "rgba(237,237,237,0.08)";
       g.fillRect(x0, 0, Math.max(1, x1 - x0), H);
     }
     // threshold lines
     if (threshold != null) {
       const a = (Math.max(FLOOR, threshold) - FLOOR) / -FLOOR;
       const h = a * (H / 2 - 6);
-      g.strokeStyle = "rgba(251,191,36,0.8)";
+      g.strokeStyle = "rgba(232,163,61,0.9)";
       g.setLineDash([4, 4]);
       g.beginPath();
       g.moveTo(0, mid - h); g.lineTo(width, mid - h);

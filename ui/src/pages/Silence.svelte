@@ -2,7 +2,7 @@
   import { app, errText } from "../lib/store.svelte";
   import { call, pickSave } from "../lib/api";
   import { silence as s } from "../lib/session.svelte";
-  import { clock, duration, fileName } from "../lib/format";
+  import { clock, fileName } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import FilePick from "../lib/components/FilePick.svelte";
   import Waveform from "../lib/components/Waveform.svelte";
@@ -105,7 +105,7 @@
           <div class="stats">
             <div><span class="section-title">Original</span><b class="num">{clock(s.result.duration_s)}</b></div>
             <div><span class="section-title">Cuts</span><b class="num">{accepted.length}<span class="muted"> / {s.result.proposals.length}</span></b></div>
-            <div><span class="section-title">Removed</span><b class="num cut">−{duration(removed)}</b></div>
+            <div><span class="section-title">Removed</span><b class="num cut">−{clock(removed)}</b></div>
             <div><span class="section-title">New length</span><b class="num ok">{clock(s.result.duration_s - removed)}</b></div>
             <div><span class="section-title">Threshold</span><b class="num">{s.result.threshold_db.toFixed(1)} dB</b></div>
           </div>
@@ -196,14 +196,14 @@
   .side { position: sticky; top: 0; }
   .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
   .stats div { display: flex; flex-direction: column; gap: 2px; }
-  .stats b { font-size: 18px; font-weight: 600; }
+  .stats b { font-size: 20px; font-weight: 500; font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .stats .cut { color: var(--err); }
-  .stats .ok { color: var(--ok); }
+  .stats .ok { color: var(--text); }
   .legend { display: flex; gap: 16px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .sw { width: 12px; height: 8px; border-radius: 2px; display: inline-block; }
-  .sw.wav { background: linear-gradient(90deg, #7c5cff, #22d3ee); }
-  .sw.cut { background: rgba(248, 113, 113, 0.5); }
+  .sw.wav { background: #a1a1a6; }
+  .sw.cut { background: rgba(229, 72, 77, 0.6); }
   .sw.th { border-top: 2px dashed var(--warn); height: 0; }
   .pad { padding: 14px 16px 0; margin-bottom: 8px; }
   .cuts { max-height: 380px; overflow: auto; }

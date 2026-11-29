@@ -91,7 +91,7 @@
     <div class="card flush">
       <div class="card-head pad">
         <h2>Transcript</h2>
-        <span class="badge">{t.segments.length} segments</span>
+        <span class="mono small muted">{t.segments.length} segments</span>
         <span class="badge">{t.model}</span>
         {#if t.backend}<span class="badge accent">{t.backend.toUpperCase()}</span>{/if}
         {#if t.speed_factor > 0}<span class="badge ok" title="Measured on this run">{t.speed_factor.toFixed(1)}× realtime</span>{/if}
@@ -125,5 +125,5 @@
   .segs { max-height: calc(100vh - 360px); overflow: auto; }
   .seg-row { display: flex; gap: 16px; padding: 9px 16px; border-bottom: 1px solid var(--border); align-items: baseline; }
   .seg-row:hover { background: rgba(255, 255, 255, 0.015); }
-  .ts { color: var(--accent-2); min-width: 54px; }
+  .ts { color: var(--muted); min-width: 54px; }
 </style>

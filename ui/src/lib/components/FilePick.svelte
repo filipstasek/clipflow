@@ -29,9 +29,9 @@
 
 <style>
   .fp { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 12px; background: var(--bg-2); border: 1px dashed var(--border-2); border-radius: var(--radius-sm); cursor: pointer; color: var(--text); }
-  .fp:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .fp:hover { border-color: rgba(237, 237, 237, 0.28); background: var(--panel-2); }
   .fp.compact { padding: 5px 9px; }
-  .ico { color: var(--accent-2); display: grid; place-items: center; }
+  .ico { color: var(--muted); display: grid; place-items: center; }
   .txt { display: flex; flex-direction: column; min-width: 0; }
   .name, .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { font-size: 11px; color: var(--muted); font-family: var(--mono); }

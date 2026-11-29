@@ -66,6 +66,6 @@
 <style>
   .task { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-bottom: 1px solid var(--border); }
   .task:last-child { border-bottom: 0; }
-  .ti { width: 32px; height: 32px; border-radius: 8px; background: var(--panel-3); display: grid; place-items: center; color: var(--accent-2); flex: none; }
-  .name { font-weight: 550; }
+  .ti { width: 20px; padding-top: 2px; display: grid; place-items: center; color: var(--muted); flex: none; }
+  .name { font-weight: 500; }
 </style>
