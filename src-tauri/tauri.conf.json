@@ -36,7 +36,10 @@
     "category": "Video",
     "shortDescription": "Offline podcast & multicam editing assistant",
     "externalBin": [],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
   },
   "plugins": {
     "updater": {
