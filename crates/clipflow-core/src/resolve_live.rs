@@ -50,6 +50,22 @@ fn write_atomic(path: &std::path::Path, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Tell the script the ClipFlow app is alive (it quits after ~15 min without this).
+pub fn touch_app() {
+    let dir = live_dir();
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = write_atomic(&dir.join("app.json"), format!("{{\"time\":{}}}", unix_now()).as_bytes());
+    }
+}
+
+/// Ask the script inside Resolve to stop.
+pub fn disconnect() -> Result<()> {
+    let dir = live_dir();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("stop.flag"), "stop")?;
+    Ok(())
+}
+
 /// Send one action to Resolve and wait for its answer.
 pub fn call(action: &str, params: Value, timeout: Duration, cancel: &AtomicBool) -> Result<Value> {
     if status().is_none() {

@@ -185,8 +185,11 @@
         <div class="col">
           <div class="integ">
             <div class="row"><b class="grow">DaVinci Resolve</b>{#if bridge?.resolve_scripts_installed}<span class="badge ok"><Icon name="check" size={12} />Scripts installed</span>{:else}<span class="badge">Not installed</span>{/if}</div>
-            <p class="small muted">Works with the free version. In Resolve open <b>Workspace › Scripts › ClipFlow</b> and keep its small window open: ClipFlow then reads the current timeline, renders its audio, builds cut and multicam timelines and adds Text+ captions directly. A Text+ title must be in the Media Pool once for captions.</p>
-            <p class="small muted">Status: {#if app.resolve}<b style="color:var(--ok)">connected</b> · {app.resolve.project} › {app.resolve.timeline}{:else}not connected{/if}</p>
+            <p class="small muted">Works with the free version. In Resolve run <b>Workspace › Scripts › ClipFlow</b> once — it connects in the background with no window (run it again to disconnect). ClipFlow then reads the current timeline, renders its audio, builds cut and multicam timelines and adds Text+ captions directly. A Text+ title must be in the Media Pool once for captions.</p>
+            <div class="row">
+              <p class="small muted grow">Status: {#if app.resolve}<b style="color:var(--ok)">connected</b> · {app.resolve.project} › {app.resolve.timeline}{:else}not connected{/if}</p>
+              {#if app.resolve}<button class="btn sm" onclick={() => call("resolve_disconnect").then(() => app.notify("Disconnecting from Resolve", "info"))}>Disconnect</button>{/if}
+            </div>
             <button class="btn sm" style="align-self:flex-start" onclick={installScripts}><Icon name="download" size={13} /> {bridge?.resolve_scripts_installed ? "Reinstall" : "Install"} Resolve scripts</button>
           </div>
           <div class="integ">

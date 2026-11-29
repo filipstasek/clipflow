@@ -80,5 +80,13 @@ B.poll()
 resp = json.decode(read(B.LIVE .. "/response-9.json"))
 check("unknown action", resp.ok == false, json.encode(resp))
 
+-- lifecycle: toggle, stop flag, app gone
+check("already running", B.already_running() == true, "fresh heartbeat should count as running")
+write(B.LIVE .. "/stop.flag", "stop")
+check("stop flag", B.stop_requested() == true and B.stop_requested() == false, "flag should be consumed once")
+write(B.LIVE .. "/app.json", json.encode({ time = os.time() }))
+check("app present", B.app_gone() == false, "app just seen")
+check("app gone", B.app_gone(os.time() + 3600) == true, "app gone after an hour")
+
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

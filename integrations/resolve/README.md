@@ -9,7 +9,7 @@ Restart Resolve once after installing.
 
 ## Live link — `ClipFlow.lua` (recommended)
 
-In Resolve: **Workspace → Scripts → ClipFlow**. A small window opens; keep it open while you work. ClipFlow then works on the timeline that is open in Resolve:
+In Resolve: **Workspace → Scripts → ClipFlow**. It connects silently in the background — no window. Run it again (or press *Disconnect* in ClipFlow's Settings) to disconnect; it also stops by itself when ClipFlow has been closed for 15 minutes. Want a small status window instead? Set `SHOW_WINDOW = true` near the end of `ClipFlow.lua`. ClipFlow then works on the timeline that is open in Resolve:
 
 | In ClipFlow | What happens in Resolve |
 |---|---|

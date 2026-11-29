@@ -104,7 +104,7 @@ Installers are not code-signed yet: Windows shows SmartScreen ("More info → Ru
 
 ## Editor workflow
 
-- **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*, restart Resolve, then *Workspace → Scripts → ClipFlow* and keep its window open. Every page gets a *Resolve timeline* source and actions that act in Resolve directly (new cut / multicam timelines, Text+ captions on a new track). See [integrations/resolve](integrations/resolve/README.md).
+- **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*, restart Resolve, then run *Workspace → Scripts → ClipFlow* once (it connects in the background; run it again to disconnect). Every page gets a *Resolve timeline* source and actions that act in Resolve directly (new cut / multicam timelines, Text+ captions on a new track). See [integrations/resolve](integrations/resolve/README.md).
 - **Premiere Pro:** *File → Export → Final Cut Pro XML* → *Open timeline XML…* in ClipFlow; import results with *File → Import*; captions as an SRT caption track.
 
 ## Benchmarking

@@ -1,9 +1,10 @@
 --[[
 ClipFlow · live link for DaVinci Resolve (free and Studio)
 
-Run from Workspace → Scripts → Edit → ClipFlow. A small window opens and
-stays connected while it is open. ClipFlow (the desktop app) then works on
-your current timeline directly:
+Run from Workspace → Scripts → Edit → ClipFlow. It connects silently in the
+background (no window); run it again to disconnect. It also stops by itself
+when the ClipFlow app has been closed for 15 minutes. ClipFlow (the desktop
+app) then works on your current timeline directly:
 
   • reads tracks, clips and positions (multicam setup without picking files)
   • renders the timeline audio for silence detection and transcription
@@ -570,22 +571,70 @@ local function poll()
   return last_status
 end
 
+-- ------------------------------------------------------------------ lifecycle
+
+-- Set to true to show a small status window instead of running silently.
+local SHOW_WINDOW = false
+-- Quit when the ClipFlow app has not been seen for this long.
+local APP_GONE_S = 15 * 60
+local started_at = os.time()
+
+local function read_json(p)
+  local raw = read_file(p)
+  if not raw then return nil end
+  local ok, v = pcall(json.decode, raw)
+  return ok and v or nil
+end
+
+--- Another ClipFlow script is already connected (fresh heartbeat).
+local function already_running()
+  local hb = read_json(path("heartbeat.json"))
+  return hb ~= nil and type(hb.time) == "number" and os.time() - hb.time <= 3
+end
+
+--- ClipFlow (or a second run of this script) asked us to stop.
+local function stop_requested()
+  if read_file(path("stop.flag")) then
+    os.remove(path("stop.flag"))
+    return true
+  end
+  return false
+end
+
+--- The ClipFlow app writes app.json every few seconds while it is open.
+local function app_gone(now)
+  local app = read_json(path("app.json"))
+  local seen = math.max(started_at, (app and tonumber(app.time)) or 0)
+  return (now or os.time()) - seen > APP_GONE_S
+end
+
 -- Exposed for tests (run outside Resolve with a mock).
-ClipFlowBridge = { json = json, actions = actions, poll = poll, LIVE = LIVE, set_resolve = function(r) resolve = r end }
+ClipFlowBridge = {
+  json = json, actions = actions, poll = poll, LIVE = LIVE,
+  set_resolve = function(r) resolve = r end,
+  already_running = already_running, stop_requested = stop_requested, app_gone = app_gone,
+}
 
 if CLIPFLOW_TEST then return ClipFlowBridge end
 
 ensure_dir()
+
+-- Running the script again while connected disconnects (toggle).
+if already_running() then
+  write_atomic(path("stop.flag"), "stop")
+  print("[ClipFlow] Disconnected from ClipFlow.")
+  return
+end
+os.remove(path("stop.flag"))
+
 local ui = fu.UIManager
 local disp = bmd.UIDispatcher(ui)
 local win = disp:AddWindow({
   ID = "ClipFlowWin",
   WindowTitle = "ClipFlow",
-  Geometry = { 120, 120, 380, 150 },
+  Geometry = { 120, 120, 340, 110 },
   ui:VGroup({
-    ui:Label({ ID = "Title", Text = "<b>ClipFlow is connected</b>", WordWrap = true }),
     ui:Label({ ID = "Status", Text = last_status, WordWrap = true }),
-    ui:Label({ ID = "Hint", Text = "Keep this window open while you work in ClipFlow.", WordWrap = true }),
     ui:Button({ ID = "Close", Text = "Disconnect" }),
   }),
 })
@@ -593,8 +642,12 @@ local items = win:GetItems()
 local timer = ui:Timer({ ID = "Poll", Interval = 400 })
 
 local function tick()
+  if stop_requested() or app_gone() then
+    disp:ExitLoop()
+    return
+  end
   local ok, status = pcall(poll)
-  items.Status.Text = ok and status or ("Error: " .. tostring(status))
+  if SHOW_WINDOW then items.Status.Text = ok and status or ("Error: " .. tostring(status)) end
 end
 
 disp.On.Timeout = function(ev) tick() end
@@ -602,9 +655,11 @@ function win.On.Poll.Timeout(ev) tick() end
 function win.On.Close.Clicked(ev) disp:ExitLoop() end
 function win.On.ClipFlowWin.Close(ev) disp:ExitLoop() end
 
+print("[ClipFlow] Connected. Runs in the background; run ClipFlow again to disconnect.")
 timer:Start()
-win:Show()
+if SHOW_WINDOW then win:Show() end
 disp:RunLoop()
 timer:Stop()
 win:Hide()
 os.remove(path("heartbeat.json"))
+print("[ClipFlow] Disconnected.")

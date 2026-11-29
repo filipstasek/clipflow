@@ -355,6 +355,8 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return { version: "0.2.0-beta.4", current: "0.1.0", notes: "Resolve live link\nStyled captions", date: null, channel: settings.update_channel };
       case "install_update":
         throw new Error("Updates are installed by the desktop app.");
+      case "resolve_disconnect":
+        return null;
       case "resolve_status":
         return demoResolve;
       case "resolve_timeline":

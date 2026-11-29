@@ -531,6 +531,11 @@ fn resolve_status() -> Option<resolve_live::Heartbeat> {
     resolve_live::status()
 }
 
+#[tauri::command]
+fn resolve_disconnect() -> Cmd<()> {
+    resolve_live::disconnect().map_err(err)
+}
+
 fn resolve_call(action: &'static str, params: serde_json::Value, timeout: Duration) -> Cmd<serde_json::Value> {
     resolve_live::call(action, params, timeout, &std::sync::atomic::AtomicBool::new(false)).map_err(err)
 }
@@ -804,6 +809,7 @@ pub fn run() {
                     };
                     let _ = handle.emit("resources", &snap);
                     if tick % 2 == 0 {
+                        resolve_live::touch_app();
                         let _ = handle.emit("resolve", &resolve_live::status());
                     }
                     if tick % 5 == 0 {
@@ -850,6 +856,7 @@ pub fn run() {
             check_update,
             install_update,
             resolve_status,
+            resolve_disconnect,
             resolve_timeline,
             start_resolve_audio,
             resolve_apply_cuts,
