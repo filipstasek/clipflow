@@ -36,10 +36,21 @@ pub struct Heartbeat {
     pub busy: bool,
 }
 
+/// While an action runs, allow this long without a heartbeat.
+const BUSY_STALE_S: u64 = 60;
+
+fn read_heartbeat() -> Option<Heartbeat> {
+    let raw = std::fs::read(live_dir().join("heartbeat.json")).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+fn heartbeat_age() -> Option<u64> {
+    read_heartbeat().map(|hb| unix_now().saturating_sub(hb.time))
+}
+
 /// The script's heartbeat, if it is connected right now.
 pub fn status() -> Option<Heartbeat> {
-    let raw = std::fs::read(live_dir().join("heartbeat.json")).ok()?;
-    let hb: Heartbeat = serde_json::from_slice(&raw).ok()?;
+    let hb = read_heartbeat()?;
     (unix_now().saturating_sub(hb.time) <= STALE_S).then_some(hb)
 }
 
@@ -52,9 +63,28 @@ fn write_atomic(path: &std::path::Path, body: &[u8]) -> Result<()> {
 
 /// Tell the script the ClipFlow app is alive (it quits after ~15 min without this).
 pub fn touch_app() {
+    // Only for people who use the Resolve link (the script creates the folder).
     let dir = live_dir();
-    if std::fs::create_dir_all(&dir).is_ok() {
+    if dir.is_dir() {
         let _ = write_atomic(&dir.join("app.json"), format!("{{\"time\":{}}}", unix_now()).as_bytes());
+    }
+}
+
+/// Delete timeline renders older than a day (they are large: ~600 MB/hour).
+pub fn clean_old_renders() {
+    let Ok(rd) = std::fs::read_dir(live_dir()) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map(|d| d.as_secs() > 24 * 3600)
+            .unwrap_or(false);
+        if name.starts_with("clipflow_") && old {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
@@ -108,8 +138,14 @@ pub fn call(action: &str, params: Value, timeout: Duration, cancel: &AtomicBool)
             let _ = std::fs::remove_file(&request);
             return Err(CoreError::Invalid(format!("Resolve did not answer '{action}' in time")));
         }
-        if status().is_none() {
-            return Err(CoreError::Invalid("Resolve disconnected (the ClipFlow window in Resolve was closed)".into()));
+        // While the script still has to pick the request up, a stale heartbeat
+        // means it is gone. Once picked up, a long action may block its loop;
+        // it refreshes the heartbeat itself, so allow a much longer silence.
+        let silence = heartbeat_age().unwrap_or(u64::MAX);
+        let limit = if request.exists() { STALE_S } else { BUSY_STALE_S };
+        if silence > limit {
+            let _ = std::fs::remove_file(&request);
+            return Err(CoreError::Invalid("Resolve disconnected (the ClipFlow script stopped)".into()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }

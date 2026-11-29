@@ -105,15 +105,19 @@ function M.build()
     GetCurrentTimeline = function(self) return self.current end,
     SetCurrentTimeline = function(self, tl) self.current = tl return true end,
     GetMediaPool = function() return pool end,
+    GetRenderFormats = function() return { Wave = "wav", QuickTime = "mov" } end,
     GetRenderCodecs = function() return { ["Linear PCM"] = "LinearPCM" } end,
-    SetCurrentRenderFormatAndCodec = function() return true end,
+    -- refuse_wav simulates a Resolve that rejects every format/codec pair.
+    SetCurrentRenderFormatAndCodec = function(self) return not self.refuse_wav end,
+    LoadRenderPreset = function(self, name) self.preset = name return name == "Audio Only" end,
     SetRenderSettings = function(self, s) self.render = s return true end,
     AddRenderJob = function() return "job1" end,
     StartRendering = function(self) self.rendering = 2 return true end,
     IsRenderingInProgress = function(self)
       self.rendering = self.rendering - 1
       if self.rendering <= 0 then
-        local f = io.open(self.render.TargetDir .. "/" .. self.render.CustomName .. ".wav", "wb")
+        local ext = self.preset == "Audio Only" and ".mov" or ".wav"
+        local f = io.open(self.render.TargetDir .. "/" .. self.render.CustomName .. ext, "wb")
         f:write("RIFF") f:close()
         return false
       end

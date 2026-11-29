@@ -75,6 +75,15 @@ check("render pending", read(B.LIVE .. "/response-8.json") == nil, "answered too
 B.poll() B.poll()
 resp = json.decode(read(B.LIVE .. "/response-8.json") or "{}")
 check("render done", resp.ok == true and resp.result.path:find("clipflow_") ~= nil, json.encode(resp))
+-- a Resolve that refuses WAV: falls back to the Audio Only preset (.mov)
+mock.project.refuse_wav = true
+write(B.LIVE .. "/request.json", json.encode({ id = 10, action = "render_audio" }))
+B.poll() B.poll() B.poll()
+resp = json.decode(read(B.LIVE .. "/response-10.json") or "{}")
+check("render fallback", resp.ok == true and resp.result.path:find("%.mov$") ~= nil, json.encode(resp))
+mock.project.refuse_wav = false
+mock.project.preset = nil
+
 write(B.LIVE .. "/request.json", json.encode({ id = 9, action = "nope" }))
 B.poll()
 resp = json.decode(read(B.LIVE .. "/response-9.json"))

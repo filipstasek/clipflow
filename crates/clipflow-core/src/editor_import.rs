@@ -156,6 +156,17 @@ pub fn install_resolve_scripts() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// After an app update: if any ClipFlow script is installed and differs from
+/// the bundled version, rewrite all of them. Returns true when updated.
+pub fn refresh_installed_resolve_scripts() -> bool {
+    let Some(dir) = resolve_scripts_dir() else { return false };
+    let any_installed = RESOLVE_SCRIPTS.iter().any(|(n, _)| dir.join(n).exists());
+    let outdated = RESOLVE_SCRIPTS
+        .iter()
+        .any(|(n, body)| std::fs::read_to_string(dir.join(n)).map(|cur| cur != *body).unwrap_or(true));
+    any_installed && outdated && install_resolve_scripts().is_ok()
+}
+
 pub fn resolve_scripts_installed() -> bool {
     resolve_scripts_dir().map(|d| RESOLVE_SCRIPTS.iter().all(|(n, _)| d.join(n).exists())).unwrap_or(false)
 }

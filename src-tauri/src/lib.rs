@@ -774,6 +774,11 @@ pub fn run() {
             let state = AppState::new(events);
             app.manage(state.clone());
 
+            // Keep the Resolve scripts in step with this app version.
+            if editor_import::refresh_installed_resolve_scripts() {
+                log::info!("Updated the ClipFlow scripts in DaVinci Resolve");
+            }
+
             // Look for updates in the background; only tell the UI, never install.
             if state.settings.read().check_updates_on_start {
                 let handle = app.handle().clone();
@@ -817,6 +822,7 @@ pub fn run() {
                     }
                     if tick % 120 == 0 {
                         state.cache().enforce();
+                        resolve_live::clean_old_renders();
                     }
                 }
             })?;

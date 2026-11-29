@@ -219,6 +219,9 @@ local function frames(seconds, fps) return math.floor(seconds * fps + 0.5) end
 
 -- ------------------------------------------------------------------ actions
 
+-- Assigned below; long actions call it so ClipFlow knows Resolve is still busy.
+local keep_alive = function() end
+
 local actions = {}
 
 function actions.ping()
@@ -265,17 +268,57 @@ end
 -- Rendering is asynchronous: the poll loop checks for completion.
 local pending_render = nil
 
+--- Pick an audio-only render format Resolve accepts. Format and codec
+--- names differ between Resolve versions and editions, so try every WAV
+--- codec Resolve reports (by key and by value), then PCM in a QuickTime
+--- container, then the built-in "Audio Only" preset. Returns the expected
+--- file extension (or nil when only the preset worked).
+local function choose_audio_render(p)
+  local tried = {}
+  local function try(fmt, codec)
+    local key = tostring(fmt) .. "|" .. tostring(codec)
+    if tried[key] then return false end
+    tried[key] = true
+    local ok, res = pcall(function() return p:SetCurrentRenderFormatAndCodec(fmt, codec) end)
+    return ok and res == true
+  end
+  local ok_f, formats = pcall(function() return p:GetRenderFormats() end)
+  for _, ext in ipairs({ "wav", "mov" }) do
+    local names = { ext }
+    if ok_f and type(formats) == "table" then
+      for name, e in pairs(formats) do
+        if tostring(e):lower() == ext then names[#names + 1] = name end
+      end
+    end
+    for _, fmt in ipairs(names) do
+      local ok_c, codecs = pcall(function() return p:GetRenderCodecs(fmt) end)
+      if ok_c and type(codecs) == "table" then
+        for desc, codec in pairs(codecs) do
+          local d = (tostring(desc) .. " " .. tostring(codec)):lower()
+          if ext == "wav" or d:find("pcm") then
+            if try(fmt, codec) or try(fmt, desc) then return ext end
+          end
+        end
+      end
+      for _, codec in ipairs({ "LinearPCM", "lpcm", "Linear PCM", "pcm_s16le" }) do
+        if try(fmt, codec) then return ext end
+      end
+    end
+  end
+  local ok_p, loaded = pcall(function() return p:LoadRenderPreset("Audio Only") end)
+  if ok_p and loaded then return nil end
+  error("Resolve accepted no audio-only render format (tried WAV, QuickTime PCM and the Audio Only preset)")
+end
+
+local render_count = 0
+
 function actions.render_audio(params)
   local p = project()
   local tl = current_timeline()
-  local name = "clipflow_" .. tostring(os.time())
+  render_count = render_count + 1
+  local name = string.format("clipflow_%d_%d", os.time(), render_count)
   ensure_dir()
-  local codec = "LinearPCM"
-  local ok_codecs, codecs = pcall(function() return p:GetRenderCodecs("wav") end)
-  if ok_codecs and type(codecs) == "table" then
-    for _, v in pairs(codecs) do codec = v break end
-  end
-  if not p:SetCurrentRenderFormatAndCodec("wav", codec) then error("Resolve refused WAV render format") end
+  local ext = choose_audio_render(p)
   p:SetRenderSettings({
     SelectAllFrames = true,
     ExportVideo = false,
@@ -291,8 +334,22 @@ function actions.render_audio(params)
     p:DeleteRenderJob(job)
     error("Rendering did not start")
   end
-  pending_render = { job = job, file = path(name .. ".wav"), timeline = tl:GetName(), id = params._id, fps = fps_of(tl) }
+  pending_render = { job = job, base = path(name), ext = ext, timeline = tl:GetName(), id = params._id, fps = fps_of(tl) }
   return nil -- answered later by poll()
+end
+
+--- The rendered file: the expected extension first, then any audio container.
+local function find_rendered(base, ext)
+  local exts = { "wav", "mov", "mp4", "m4a", "mxf", "aac", "mp3" }
+  if ext then table.insert(exts, 1, ext) end
+  for _, e in ipairs(exts) do
+    local f = io.open(base .. "." .. e, "rb")
+    if f then
+      f:close()
+      return base .. "." .. e
+    end
+  end
+  return nil
 end
 
 local function check_render()
@@ -302,10 +359,9 @@ local function check_render()
   local r = pending_render
   pending_render = nil
   pcall(function() p:DeleteRenderJob(r.job) end)
-  local f = io.open(r.file, "rb")
-  if not f then return r.id, nil, "Render finished but " .. r.file .. " was not found" end
-  f:close()
-  return r.id, { path = r.file, timeline = r.timeline, fps = r.fps }, nil
+  local file = find_rendered(r.base, r.ext)
+  if not file then return r.id, nil, "Render finished but no audio file was written to " .. LIVE end
+  return r.id, { path = file, timeline = r.timeline, fps = r.fps }, nil
 end
 
 --- Media pool item for a timeline item, plus where it starts in the source.
@@ -379,6 +435,7 @@ function actions.apply_cuts(params)
           for _, item in ipairs(items) do
             if item:GetEnd() > a and item:GetStart() < b then
               if append_piece(pool, item, kind, t, a, b, rec) then pieces = pieces + 1 else skipped = skipped + 1 end
+              keep_alive()
             end
           end
         end
@@ -415,6 +472,7 @@ function actions.build_multicam(params)
           pieces = pieces + 1
           found = true
         end
+        keep_alive()
       end
     end
     if not found then missing = missing + 1 end
@@ -508,6 +566,7 @@ function actions.add_captions(params)
       mediaType = 1,
     } })
     local item = res and res[1]
+    keep_alive()
     if item then
       added = added + 1
       -- ClipFlow sends the final text (uppercasing done there: Lua's upper() breaks diacritics).
@@ -531,6 +590,21 @@ local function heartbeat()
   hb.version = VERSION
   hb.busy = pending_render ~= nil
   write_atomic(path("heartbeat.json"), json.encode(hb))
+end
+
+-- Refresh the heartbeat at most once a second from inside long actions.
+local last_beat = 0
+keep_alive = function()
+  local now = os.time()
+  if now ~= last_beat then
+    last_beat = now
+    pcall(heartbeat)
+  end
+end
+
+--- "…/ClipFlow.lua:277: message" → "message"
+local function clean_error(e)
+  return (tostring(e):gsub("^.-:%d+: ", ""))
 end
 
 local function respond(id, result, err)
@@ -560,8 +634,8 @@ local function poll()
   params._id = req.id
   local ok2, result = pcall(fn, params)
   if not ok2 then
-    respond(req.id, nil, tostring(result):gsub("^.-:%d+: ", ""))
-    last_status = "Error: " .. tostring(result)
+    respond(req.id, nil, clean_error(result))
+    last_status = "Error: " .. clean_error(result)
   elseif result ~= nil then
     respond(req.id, result, nil)
     last_status = "Done: " .. req.action
