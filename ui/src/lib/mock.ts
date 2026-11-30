@@ -359,6 +359,8 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return null;
       case "live_status":
         return demoEditor;
+      case "live_audio_tracks":
+        return [{ track: 1, files: ["zoom_h6.wav"] }, { track: 2, files: ["zoom_h6.wav"] }, { track: 3, files: ["cam_wide.mp4"] }];
       case "live_timeline":
         return mockCall("import_editor_timeline", {});
       case "start_live_audio":

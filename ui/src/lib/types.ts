@@ -371,6 +371,11 @@ export interface BridgeStatus {
   premiere_extension_installed: boolean;
 }
 
+export interface AudioTrack {
+  track: number;
+  files: string[];
+}
+
 export interface LiveStatus {
   editor: "resolve" | "premiere";
   time: number;

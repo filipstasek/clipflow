@@ -2,8 +2,10 @@
 
 ClipFlow installs these scripts for you (Settings → Editor integration → *Install Resolve scripts*), or copy them to:
 
-- Windows: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Edit\`
-- macOS: `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit/`
+- `ClipFlow.lua` → `…/Fusion/Scripts/Utility/` (listed under *Workspace → Scripts* on every page)
+- the two `.py` file-bridge scripts → `…/Fusion/Scripts/Edit/`
+
+where `…` is `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support` on Windows and `~/Library/Application Support/Blackmagic Design/DaVinci Resolve` on macOS.
 
 Restart Resolve once after installing.
 
@@ -13,9 +15,9 @@ In Resolve: **Workspace → Scripts → ClipFlow**. It connects silently in the 
 
 | In ClipFlow | What happens in Resolve |
 |---|---|
-| Silence cuts → *Resolve timeline* → *Analyze timeline* | Renders the timeline audio (WAV) for analysis |
+| Silence cuts → *Resolve timeline* → *Analyze timeline* | Nothing — ClipFlow reads which recordings sit where and mixes them itself (pick the audio tracks to listen to) |
 | Silence cuts → *Apply cuts in Resolve* | Builds a **new** timeline with only the kept ranges (all tracks) |
-| Transcription → *Resolve timeline* | Renders the audio, transcribes it; times match the timeline |
+| Transcription → *Resolve timeline* | Same mix, transcribed; times match the timeline |
 | Captions → *Add to “…” in Resolve* | Adds styled **Text+** clips on a new video track |
 | Multicam → *Use “…”* | Reads cameras (video tracks), microphones (audio tracks) and sync offsets |
 | Multicam → *Build edit in Resolve* | Builds a **new** timeline with the chosen camera per shot, all audio kept |
@@ -25,7 +27,7 @@ Your original timeline is never changed: cuts and multicam edits are new timelin
 Notes:
 
 - Captions need a **Text+ title in the Media Pool** once (drag *Text+* from *Effects → Titles* into the Media Pool). ClipFlow uses it as the template.
-- Rendering the timeline audio changes the render settings on the Deliver page (WAV, audio only). The render job is removed afterwards.
+- Resolve renders only when the timeline has audio without a file behind it (compound clips, generated audio); that render changes the Deliver page settings to audio only and removes its job afterwards.
 - New timelines contain clips from the Media Pool; effects and grades applied to timeline clips are not copied.
 - The script is plain Lua (built into Resolve), so no Python installation is needed. It talks to ClipFlow through `~/ClipFlow/bridge/live` — no network.
 

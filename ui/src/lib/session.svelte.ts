@@ -8,6 +8,8 @@ export type Source = "file" | "live";
 
 export const silence = $state({
   source: "file" as Source,
+  /** Live timeline: audio tracks to analyse (null = all). */
+  tracks: null as number[] | null,
   path: null as string | null,
   taskId: null as number | null,
   analysis: null as AnalysisResult | null,

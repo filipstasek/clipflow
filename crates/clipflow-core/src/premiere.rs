@@ -1,10 +1,9 @@
 //! Premiere Pro side of the live link.
 //!
-//! Premiere's scripting cannot render audio or cut clips reliably, so
-//! ClipFlow does that work itself and hands Premiere finished files:
+//! Premiere's scripting cannot cut clips reliably, so ClipFlow does that
+//! work itself and hands Premiere finished files (timeline audio is mixed by
+//! [`crate::timeline_audio`] for both editors):
 //!
-//! * timeline audio — mixed by FFmpeg from the clips the extension reports
-//!   (same timing as the sequence, sources untouched);
 //! * cut and multicam edits — FCP7 XML sequences that the extension imports
 //!   and opens (original media, frame-accurate);
 //! * captions — an SRT file the extension adds as a caption track.
@@ -12,9 +11,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use crate::editor_import::{ImportedClip, ImportedTimeline, TrackKind};
 use crate::export::{esc, fcp7_url, SourceMedia};
@@ -22,112 +18,6 @@ use crate::media::Ffmpeg;
 use crate::multicam::Shot;
 use crate::timecode::FrameRate;
 use crate::{CoreError, Result};
-
-// ---------------------------------------------------------------- audio mix
-
-/// FFmpeg filter graph that lays every audio clip at its timeline position
-/// and mixes them to mono 16 kHz. Returns (inputs, graph).
-pub fn mix_graph(t: &ImportedTimeline) -> Result<(Vec<PathBuf>, String)> {
-    let mut clips: Vec<&ImportedClip> = t.clips.iter().filter(|c| c.kind == TrackKind::Audio).collect();
-    if clips.is_empty() {
-        // Video-only sequence: use the cameras' own sound.
-        clips = t.clips.iter().filter(|c| c.kind == TrackKind::Video).collect();
-    }
-    clips.retain(|c| c.duration_s() > 0.0);
-    if clips.is_empty() {
-        return Err(CoreError::Invalid("the sequence has no clips with audio".into()));
-    }
-    let mut inputs: Vec<PathBuf> = Vec::new();
-    let mut uses: Vec<usize> = Vec::new();
-    let index: Vec<usize> = clips
-        .iter()
-        .map(|c| match inputs.iter().position(|p| *p == c.path) {
-            Some(i) => {
-                uses[i] += 1;
-                i
-            }
-            None => {
-                inputs.push(c.path.clone());
-                uses.push(1);
-                inputs.len() - 1
-            }
-        })
-        .collect();
-
-    let mut g = String::new();
-    // One decoder per file, split when the file is used by several clips.
-    let mut next: Vec<usize> = vec![0; inputs.len()];
-    for (i, n) in uses.iter().enumerate() {
-        if *n > 1 {
-            let _ = write!(g, "[{i}:a:0]asplit={n}");
-            for k in 0..*n {
-                let _ = write!(g, "[s{i}_{k}]");
-            }
-            g.push(';');
-        }
-    }
-    for (ci, (c, &i)) in clips.iter().zip(&index).enumerate() {
-        let src = if uses[i] > 1 {
-            let k = next[i];
-            next[i] += 1;
-            format!("[s{i}_{k}]")
-        } else {
-            format!("[{i}:a:0]")
-        };
-        let delay_ms = (c.record_start_s.max(0.0) * 1000.0).round() as i64;
-        let _ = write!(
-            g,
-            "{src}atrim=start={:.6}:duration={:.6},asetpts=PTS-STARTPTS,aformat=sample_rates=16000:channel_layouts=mono,adelay={delay_ms}:all=1[c{ci}];",
-            c.source_in_s.max(0.0),
-            c.duration_s()
-        );
-    }
-    for ci in 0..clips.len() {
-        let _ = write!(g, "[c{ci}]");
-    }
-    let _ = write!(g, "amix=inputs={}:duration=longest:dropout_transition=0[mix]", clips.len());
-    Ok((inputs, g))
-}
-
-/// Mix the sequence's audio into a WAV file (mono 16 kHz, timeline time).
-pub fn mix_audio(ff: &Ffmpeg, t: &ImportedTimeline, out: &Path, cancel: &AtomicBool) -> Result<()> {
-    let (inputs, mut graph) = mix_graph(t)?;
-    // Pad trailing silence so the file is exactly as long as the sequence.
-    if t.duration_s > 0.0 {
-        graph = graph.replace("[mix]", "[m];[m]apad[mix]");
-    }
-    let mut cmd = ff.command(&ff.ffmpeg);
-    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
-    for p in &inputs {
-        cmd.arg("-i").arg(p);
-    }
-    cmd.args(["-filter_complex", &graph, "-map", "[mix]", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]);
-    if t.duration_s > 0.0 {
-        cmd.args(["-t", &format!("{:.3}", t.duration_s)]);
-    }
-    cmd.arg(out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut child = cmd.spawn()?;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if status.success() {
-                return Ok(());
-            }
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                use std::io::Read;
-                let _ = e.read_to_string(&mut err);
-            }
-            return Err(CoreError::Media(format!("mixing the sequence audio failed: {}", err.trim())));
-        }
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(out);
-            return Err(CoreError::Cancelled);
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
 
 // ---------------------------------------------------------------- sequences
 
@@ -422,13 +312,5 @@ mod tests {
         assert!(xml.contains("<start>100</start><end>225</end><in>225</in><out>350</out>"));
         assert_eq!(xml.matches("<pathurl>").count(), 3, "each file written once, then referenced");
         assert!(roxmltree::Document::parse_with_options(&xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).is_ok());
-    }
-
-    #[test]
-    fn mix_graph_splits_shared_files() {
-        let (inputs, g) = mix_graph(&timeline()).unwrap();
-        assert_eq!(inputs.len(), 1);
-        assert!(g.starts_with("[0:a:0]asplit=2[s0_0][s0_1];"));
-        assert!(g.ends_with("amix=inputs=2:duration=longest:dropout_transition=0[mix]"));
     }
 }

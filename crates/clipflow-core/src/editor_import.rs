@@ -139,36 +139,62 @@ pub fn resolve_scripts_dir() -> Option<PathBuf> {
     }
 }
 
+/// The live-link script goes into Resolve's "Utility" scripts, which
+/// Workspace › Scripts lists on every page (Edit-page scripts are only
+/// listed on the Edit page).
+pub fn resolve_utility_dir() -> Option<PathBuf> {
+    resolve_scripts_dir().and_then(|d| d.parent().map(|p| p.join("Utility")))
+}
+
+const RESOLVE_LIVE_SCRIPT: (&str, &str) = ("ClipFlow.lua", include_str!("../../../integrations/resolve/ClipFlow.lua"));
+
+/// File-bridge scripts (Edit page).
 pub const RESOLVE_SCRIPTS: &[(&str, &str)] = &[
-    ("ClipFlow.lua", include_str!("../../../integrations/resolve/ClipFlow.lua")),
     ("ClipFlow - Send Timeline.py", include_str!("../../../integrations/resolve/ClipFlow - Send Timeline.py")),
     ("ClipFlow - Import Result.py", include_str!("../../../integrations/resolve/ClipFlow - Import Result.py")),
 ];
 
 pub fn install_resolve_scripts() -> Result<PathBuf> {
     let dir = resolve_scripts_dir().ok_or_else(|| CoreError::Invalid("home folder not found".into()))?;
+    let util = resolve_utility_dir().ok_or_else(|| CoreError::Invalid("home folder not found".into()))?;
     std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(&util)?;
     for (name, body) in RESOLVE_SCRIPTS {
         std::fs::write(dir.join(name), body)?;
     }
+    std::fs::write(util.join(RESOLVE_LIVE_SCRIPT.0), RESOLVE_LIVE_SCRIPT.1)?;
+    // Older versions put the live script among the Edit-page scripts.
+    let _ = std::fs::remove_file(dir.join(RESOLVE_LIVE_SCRIPT.0));
     std::fs::create_dir_all(bridge_inbox())?;
     std::fs::create_dir_all(bridge_outbox())?;
-    Ok(dir)
+    Ok(util)
+}
+
+fn installed_files() -> Vec<(PathBuf, &'static str)> {
+    let mut v = Vec::new();
+    if let Some(d) = resolve_scripts_dir() {
+        v.extend(RESOLVE_SCRIPTS.iter().map(|(n, b)| (d.join(n), *b)));
+    }
+    if let Some(u) = resolve_utility_dir() {
+        v.push((u.join(RESOLVE_LIVE_SCRIPT.0), RESOLVE_LIVE_SCRIPT.1));
+    }
+    v
 }
 
 /// After an app update: if any ClipFlow script is installed and differs from
-/// the bundled version, rewrite all of them. Returns true when updated.
+/// the bundled version (or sits in the old place), rewrite all of them.
+/// Returns true when updated.
 pub fn refresh_installed_resolve_scripts() -> bool {
-    let Some(dir) = resolve_scripts_dir() else { return false };
-    let any_installed = RESOLVE_SCRIPTS.iter().any(|(n, _)| dir.join(n).exists());
-    let outdated = RESOLVE_SCRIPTS
-        .iter()
-        .any(|(n, body)| std::fs::read_to_string(dir.join(n)).map(|cur| cur != *body).unwrap_or(true));
+    let files = installed_files();
+    let old_place = resolve_scripts_dir().map(|d| d.join(RESOLVE_LIVE_SCRIPT.0).exists()).unwrap_or(false);
+    let any_installed = old_place || files.iter().any(|(p, _)| p.exists());
+    let outdated = old_place || files.iter().any(|(p, body)| std::fs::read_to_string(p).map(|cur| cur != *body).unwrap_or(true));
     any_installed && outdated && install_resolve_scripts().is_ok()
 }
 
 pub fn resolve_scripts_installed() -> bool {
-    resolve_scripts_dir().map(|d| RESOLVE_SCRIPTS.iter().all(|(n, _)| d.join(n).exists())).unwrap_or(false)
+    let files = installed_files();
+    !files.is_empty() && files.iter().all(|(p, _)| p.exists())
 }
 
 // ---------------------------------------------------------------- Premiere extension

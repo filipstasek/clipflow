@@ -8,7 +8,7 @@
   import Waveform from "../lib/components/Waveform.svelte";
   import Slider from "../lib/components/Slider.svelte";
   import ProgressRow from "../lib/components/ProgressRow.svelte";
-  import type { AnalysisResult, ExportTarget, SilenceResult } from "../lib/types";
+  import type { AnalysisResult, AudioTrack, ExportTarget, SilenceResult } from "../lib/types";
 
   const task = $derived(app.task(s.taskId));
   const busy = $derived(task?.state === "running" || task?.state === "queued");
@@ -23,7 +23,26 @@
     Tight: { min_silence_ms: 300, padding_ms: 60, merge_gap_ms: 220, auto_margin_db: 10, keep_breaths: false },
   };
 
-  const ready = $derived(s.source === "file" ? !!s.path : !!app.editor);
+  // Live timeline: which recordings (audio tracks) to listen to.
+  let tracks = $state<AudioTrack[]>([]);
+  const timelineName = $derived(app.editor?.timeline ?? null);
+  $effect(() => {
+    if (s.source !== "live" || !timelineName) return;
+    call<AudioTrack[]>("live_audio_tracks")
+      .then((t) => {
+        tracks = t;
+        if (s.tracks) s.tracks = s.tracks.filter((n) => t.some((a) => a.track === n));
+      })
+      .catch(() => (tracks = []));
+  });
+  function toggleTrack(n: number) {
+    const on = s.tracks ?? tracks.map((t) => t.track);
+    const next = on.includes(n) ? on.filter((x) => x !== n) : [...on, n].sort((a, b) => a - b);
+    s.tracks = next.length === tracks.length ? null : next;
+  }
+  const trackOn = (n: number) => !s.tracks || s.tracks.includes(n);
+
+  const ready = $derived(s.source === "file" ? !!s.path : !!app.editor && (!s.tracks || s.tracks.length > 0));
 
   async function analyze() {
     if (!ready) return;
@@ -31,7 +50,7 @@
     s.analysis = null;
     try {
       s.taskId = s.source === "live"
-        ? await call<number>("start_live_audio")
+        ? await call<number>("start_live_audio", { tracks: s.tracks ? [...s.tracks] : null })
         : await call<number>("start_audio_analysis", { audio: { path: s.path } });
       const t = await app.wait(s.taskId);
       s.analysis = t.result as AnalysisResult;
@@ -114,6 +133,16 @@
           <SourcePicker bind:source={s.source} bind:path={s.path} />
           <button class="btn primary" disabled={!ready || busy} onclick={analyze}><Icon name="wave" size={15} /> {s.source === "live" ? "Analyze timeline" : "Analyze audio"}</button>
         </div>
+        {#if s.source === "live" && app.editor && tracks.length > 1}
+          <div class="tracks">
+            <span class="muted small">Listen to</span>
+            {#each tracks as t (t.track)}
+              <button class="chip" class:on={trackOn(t.track)} title={t.files.join(", ")} onclick={() => toggleTrack(t.track)}>
+                <span class="mono">A{t.track}</span> {t.files[0]}{t.files.length > 1 ? ` +${t.files.length - 1}` : ""}
+              </button>
+            {/each}
+          </div>
+        {/if}
         {#if task}<div style="margin-top:12px"><ProgressRow {task} /></div>{/if}
       </div>
 
@@ -231,4 +260,10 @@
   tr.off td { opacity: 0.45; }
   .conf { height: 5px; background: var(--bg-2); border-radius: 99px; overflow: hidden; }
   .conf div { height: 100%; background: var(--ok); }
+  .tracks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--border-2); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; max-width: 240px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease; }
+  .chip:hover { color: var(--text-2); }
+  .chip.on { background: var(--panel-3); color: var(--text); border-color: var(--border-2); }
+  .chip .mono { color: var(--muted); }
+  .chip.on .mono { color: var(--accent); }
 </style>

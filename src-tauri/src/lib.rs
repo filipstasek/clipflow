@@ -18,6 +18,7 @@ use clipflow_core::diarization::{self, MicActivityParams, SpeakerTurn};
 use clipflow_core::editor_import;
 use clipflow_core::live::{self, Editor};
 use clipflow_core::premiere;
+use clipflow_core::timeline_audio;
 use clipflow_core::captions;
 use clipflow_core::export::{self, ExportTarget, SourceMedia, Timeline};
 use clipflow_core::hardware::{self, HardwareInfo};
@@ -569,30 +570,32 @@ async fn live_timeline() -> Cmd<editor_import::MulticamSuggestion> {
         .map_err(err)?
 }
 
-/// The timeline's audio (Resolve renders it, for Premiere ClipFlow mixes the
-/// clips itself), then analysed like a file. Times are timeline times.
+/// The timeline's audio, mixed by ClipFlow from the recordings on it (only
+/// the chosen audio tracks when `tracks` is given), then analysed like a
+/// file. Times are timeline times. Resolve renders only as a fallback.
 #[tauri::command]
-fn start_live_audio(state: State<'_, Shared>) -> Cmd<TaskId> {
+fn start_live_audio(state: State<'_, Shared>, tracks: Option<Vec<usize>>) -> Cmd<TaskId> {
     let ed = connected_editor()?;
     let s = state.inner().clone();
     Ok(state.queue.submit(TaskSpec::new(TaskKind::AudioAnalysis, format!("Analyze {} timeline", ed.label()), move |ctx| {
-        let (path, timeline) = match ed {
-            Editor::Resolve => {
-                ctx.progress(0.02, "Rendering timeline audio in Resolve");
-                let v = live::call(ed, "render_audio", json!({}), Duration::from_secs(4 * 3600), ctx.cancel_flag())?;
-                let path = PathBuf::from(v["path"].as_str().ok_or_else(|| CoreError::Invalid("Resolve returned no file".into()))?);
-                (path, v["timeline"].clone())
+        ctx.progress(0.02, "Reading the timeline");
+        let (v, t) = live_info(ed)?;
+        ctx.progress(0.05, "Mixing the timeline audio");
+        let out = live::work_file(ed, "wav")?;
+        let ff = s.ffmpeg().map_err(CoreError::Media)?;
+        let path = match timeline_audio::mix_audio(&ff, &t, tracks.as_deref(), &out, ctx.cancel_flag()) {
+            Ok(()) => out,
+            Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
+            // Clips without a file (compound clips, …): let Resolve render the mix.
+            Err(e) if ed == Editor::Resolve && tracks.is_none() => {
+                log::warn!("timeline mix failed, rendering in Resolve instead: {e}");
+                ctx.progress(0.05, "Rendering timeline audio in Resolve");
+                let r = live::call(ed, "render_audio", json!({}), Duration::from_secs(4 * 3600), ctx.cancel_flag())?;
+                PathBuf::from(r["path"].as_str().ok_or_else(|| CoreError::Invalid("Resolve returned no file".into()))?)
             }
-            Editor::Premiere => {
-                ctx.progress(0.02, "Reading the Premiere sequence");
-                let (v, t) = live_info(ed)?;
-                ctx.progress(0.05, "Mixing the sequence audio");
-                let out = live::work_file(ed, "wav")?;
-                let ff = s.ffmpeg().map_err(CoreError::Media)?;
-                premiere::mix_audio(&ff, &t, &out, ctx.cancel_flag())?;
-                (out, v["name"].clone())
-            }
+            Err(e) => return Err(e),
         };
+        let timeline = v["name"].clone();
         let audio = AudioRef { path: path.clone(), stream: 0, channel: None, offset_s: 0.0 };
         let (key, env, info) = ensure_envelope(&s, ctx, &audio, 0.5, 0.5)?;
         Ok(json!({
@@ -605,6 +608,15 @@ fn start_live_audio(state: State<'_, Shared>) -> Cmd<TaskId> {
             "path": path,
         }))
     })))
+}
+
+/// Audio tracks of the editor's timeline and the recordings on them.
+#[tauri::command]
+async fn live_audio_tracks() -> Cmd<Vec<timeline_audio::AudioTrack>> {
+    let ed = connected_editor()?;
+    tauri::async_runtime::spawn_blocking(move || live_info(ed).map(|(_, t)| timeline_audio::audio_tracks(&t)).map_err(err))
+        .await
+        .map_err(err)?
 }
 
 /// Premiere: write a ClipFlow sequence as FCP7 XML and have Premiere import and open it.
@@ -956,6 +968,7 @@ pub fn run() {
             live_disconnect,
             live_timeline,
             start_live_audio,
+            live_audio_tracks,
             live_apply_cuts,
             live_add_captions,
             live_build_multicam,
