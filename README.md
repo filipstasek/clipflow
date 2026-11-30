@@ -103,6 +103,14 @@ The app checks on start (and in Settings → Updates), shows the version and not
 
 Installers are not code-signed yet: Windows shows SmartScreen ("More info → Run anyway"), macOS needs right-click → Open the first time.
 
+**Mac without administrator rights:** open the `.dmg` and drag ClipFlow into the *Applications* folder inside your home folder (`~/Applications`; create it in Finder if it is missing) instead of the system one. Then run once in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine ~/Applications/ClipFlow.app
+```
+
+Updates then install without a password too, because the app belongs to you. The Premiere extension and the Resolve scripts install into your user folders and never need admin rights.
+
 ## Editor workflow
 
 - **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*, restart Resolve, then run *Workspace → Scripts → ClipFlow* once (it connects in the background; run it again to disconnect). Every page gets a *Resolve timeline* source and actions that act in Resolve directly (new cut / multicam timelines, Text+ captions on a new track). See [integrations/resolve](integrations/resolve/README.md).
