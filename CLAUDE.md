@@ -12,3 +12,4 @@
 - `cargo test -p clipflow-core`
 - `cd ui && npm ci && npm run check && npm run build` (keep `package-lock.json` in sync with `package.json`)
 - `cd integrations/resolve && HOME=$(mktemp -d) luajit test/run.lua`
+- `node integrations/premiere/test/run.js`

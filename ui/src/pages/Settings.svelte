@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, on, pickFolder } from "../lib/api";
+  import { call, editorName, on, pickFolder } from "../lib/api";
   import { bytes, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import type { AppSettings, BridgeStatus, GpuPolicy, SystemInfo, UpdateInfo } from "../lib/types";
@@ -44,6 +44,16 @@
       const dir = await call<string>("install_resolve_scripts");
       bridge = await call<BridgeStatus>("bridge_status");
       app.notify(`Installed into ${dir} — restart Resolve once`, "ok");
+    } catch (e) {
+      app.notify(errText(e), "err");
+    }
+  }
+
+  async function installPremiere() {
+    try {
+      const dir = await call<string>("install_premiere_extension");
+      bridge = await call<BridgeStatus>("bridge_status");
+      app.notify(`Installed into ${dir} — restart Premiere Pro once`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     }
@@ -180,21 +190,28 @@
         </div>
       </div>
 
+      {#snippet status(kind: "resolve" | "premiere")}
+        {@const on = app.editor?.editor === kind ? app.editor : null}
+        <div class="row">
+          <p class="small muted grow">Status: {#if on}<b style="color:var(--ok)">connected</b> · {on.project ?? ""} › {on.timeline ?? "no timeline"}{:else}not connected{/if}</p>
+          {#if on}<button class="btn sm" onclick={() => call("live_disconnect").then(() => app.notify(`Disconnecting from ${editorName(on)}`, "info"))}>Disconnect</button>{/if}
+        </div>
+      {/snippet}
       <div class="card">
         <div class="card-head"><h2>Editor integration</h2></div>
         <div class="col">
           <div class="integ">
             <div class="row"><b class="grow">DaVinci Resolve</b>{#if bridge?.resolve_scripts_installed}<span class="badge ok"><Icon name="check" size={12} />Scripts installed</span>{:else}<span class="badge">Not installed</span>{/if}</div>
             <p class="small muted">Works with the free version. In Resolve run <b>Workspace › Scripts › ClipFlow</b> once — it connects in the background with no window (run it again to disconnect). ClipFlow then reads the current timeline, renders its audio, builds cut and multicam timelines and adds Text+ captions directly. A Text+ title must be in the Media Pool once for captions.</p>
-            <div class="row">
-              <p class="small muted grow">Status: {#if app.resolve}<b style="color:var(--ok)">connected</b> · {app.resolve.project} › {app.resolve.timeline}{:else}not connected{/if}</p>
-              {#if app.resolve}<button class="btn sm" onclick={() => call("resolve_disconnect").then(() => app.notify("Disconnecting from Resolve", "info"))}>Disconnect</button>{/if}
-            </div>
+            {@render status("resolve")}
             <button class="btn sm" style="align-self:flex-start" onclick={installScripts}><Icon name="download" size={13} /> {bridge?.resolve_scripts_installed ? "Reinstall" : "Install"} Resolve scripts</button>
           </div>
           <div class="integ">
-            <b>Premiere Pro</b>
-            <p class="small muted"><b>File › Export › Final Cut Pro XML</b>, open it on the Multicam page. Bring results back with <b>File › Import</b>. Captions: import the SRT as a caption track.</p>
+            <div class="row"><b class="grow">Premiere Pro</b>{#if bridge?.premiere_extension_installed}<span class="badge ok"><Icon name="check" size={12} />Extension installed</span>{:else}<span class="badge">Not installed</span>{/if}</div>
+            <p class="small muted">Premiere Pro 2021 or newer, Mac or Windows. Install the extension and restart Premiere once — it then connects by itself in the background whenever Premiere is open (<b>Window › Extensions › ClipFlow</b> shows the status). ClipFlow reads the open sequence, mixes its audio for analysis, and imports cut and multicam sequences and caption tracks directly.</p>
+            {@render status("premiere")}
+            <button class="btn sm" style="align-self:flex-start" disabled={bridge != null && bridge.premiere_extension_dir == null} title={bridge != null && bridge.premiere_extension_dir == null ? "Premiere Pro runs on Mac and Windows" : ""} onclick={installPremiere}><Icon name="download" size={13} /> {bridge?.premiere_extension_installed ? "Reinstall" : "Install"} Premiere extension</button>
+            <p class="small muted">Without the extension: <b>File › Export › Final Cut Pro XML</b>, open it on the Multicam page, and bring results back with <b>File › Import</b>.</p>
           </div>
           {#if bridge}<p class="muted small mono">Bridge folder: {bridge.inbox.replace(/[\\/]inbox$/, "")}</p>{/if}
         </div>

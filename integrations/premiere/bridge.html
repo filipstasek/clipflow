@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ClipFlow bridge</title></head>
+<body>
+<script src="bridge.js"></script>
+<script>
+  // Starts with Premiere, invisible. Talks to ClipFlow through files.
+  var cep = window.__adobe_cep__;
+  window.ClipFlowBridge.createBridge({
+    owner: "bridge",
+    evalScript: function (s, cb) { cep.evalScript(s, cb); }
+  }).start();
+</script>
+</body>
+</html>

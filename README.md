@@ -42,6 +42,7 @@ ClipFlow finds silences, transcribes speech (Slovak first), works out who is spe
 | Benchmarks (CLI + in-app, incl. UI frame-gap measurement) | ✅ |
 | **Editor timelines in**: Resolve FCPXML / Premiere FCP7 XML → cameras, mics, sync offsets (no file picking) | ✅ |
 | **Resolve live link** (`ClipFlow.lua`, free version): read timeline, render audio, apply cuts, build multicam, add Text+ captions | ✅ tested against a Resolve API mock and in Resolve |
+| **Premiere Pro live link** (CEP extension, Mac + Windows, Premiere 2021+): read the sequence, analyse its audio, import cut / multicam sequences and caption tracks | ✅ tested against a Premiere API mock — needs testing in Premiere |
 | Resolve file bridge (Send Timeline / Import Result) | ✅ fallback |
 | **Styled captions**: word timing, Reels/YouTube presets, Slovak line rules → SRT, ASS, Resolve titles | ✅ |
 | Installers: Windows `.exe`, macOS `.dmg` (Apple Silicon + Intel), auto-update with Beta / Stable channels | ✅ (not code-signed) |
@@ -105,7 +106,7 @@ Installers are not code-signed yet: Windows shows SmartScreen ("More info → Ru
 ## Editor workflow
 
 - **DaVinci Resolve (free or Studio):** Settings → *Install Resolve scripts*, restart Resolve, then run *Workspace → Scripts → ClipFlow* once (it connects in the background; run it again to disconnect). Every page gets a *Resolve timeline* source and actions that act in Resolve directly (new cut / multicam timelines, Text+ captions on a new track). See [integrations/resolve](integrations/resolve/README.md).
-- **Premiere Pro:** *File → Export → Final Cut Pro XML* → *Open timeline XML…* in ClipFlow; import results with *File → Import*; captions as an SRT caption track.
+- **Premiere Pro (2021 or newer):** Settings → *Install Premiere extension*, restart Premiere. The extension starts hidden with Premiere and connects by itself (*Window → Extensions → ClipFlow* shows the status). Every page then works on the open sequence: silence cuts and multicam arrive as new sequences, captions as a caption track. See [integrations/premiere](integrations/premiere/README.md). Without the extension: *File → Export → Final Cut Pro XML* → *Open timeline XML…* in ClipFlow, results back with *File → Import*.
 
 ## Benchmarking
 

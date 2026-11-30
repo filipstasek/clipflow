@@ -115,11 +115,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+      # Moves the updater files to "beta-channel", so the release page lists only the installers.
       - name: Point the Beta channel at this release
-        run: |
-          tag="v${{ needs.version.outputs.version }}"
-          gh release download "$tag" -p latest.json -D .
-          gh release view beta-channel >/dev/null 2>&1 || \
-            gh release create beta-channel --prerelease --title "Update channel: beta" \
-              --notes "Update manifest for apps on the Beta channel. Not an installer — see the newest release instead."
-          gh release upload beta-channel latest.json --clobber
+        run: node .github/scripts/updates.mjs publish "v${{ needs.version.outputs.version }}"

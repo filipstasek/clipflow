@@ -1,5 +1,5 @@
 import { call, on } from "./api";
-import type { ResolveStatus, ResourceSnapshot, SystemInfo, TaskInfo, UpdateInfo } from "./types";
+import type { LiveStatus, ResourceSnapshot, SystemInfo, TaskInfo, UpdateInfo } from "./types";
 
 type Waiter = { resolve: (t: TaskInfo) => void; reject: (e: Error) => void };
 
@@ -9,8 +9,8 @@ class AppStore {
   /** CPU history for the sparkline (last 60 s). */
   cpuHistory = $state<number[]>([]);
   tasks = $state<TaskInfo[]>([]);
-  /** Live link to DaVinci Resolve (null = script window not open). */
-  resolve = $state<ResolveStatus | null>(null);
+  /** Live link to Resolve or Premiere Pro (null = no editor connected). */
+  editor = $state<LiveStatus | null>(null);
   /** Newer version found on the chosen channel. */
   update = $state<UpdateInfo | null>(null);
   page = $state("overview");
@@ -24,8 +24,8 @@ class AppStore {
     await on<TaskInfo>("task", (t) => this.upsert(t));
     // Hardware detection finishes after start-up; the backend pushes the result.
     await on<SystemInfo>("system", (s) => (this.system = s));
-    this.resolve = await call<ResolveStatus | null>("resolve_status");
-    await on<ResolveStatus | null>("resolve", (r) => (this.resolve = r));
+    this.editor = await call<LiveStatus | null>("live_status");
+    await on<LiveStatus | null>("editor", (r) => (this.editor = r));
     await on<UpdateInfo>("update", (u) => (this.update = u));
     await on<ResourceSnapshot>("resources", (r) => {
       this.resources = r;

@@ -22,12 +22,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
     steps:
+      - uses: actions/checkout@v4
       - name: Mark the release as stable
         run: gh release edit "$TAG" --prerelease=false --latest
       - name: Point the Stable channel at it
-        run: |
-          gh release download "$TAG" -p latest.json -D .
-          gh release view stable-channel >/dev/null 2>&1 || \
-            gh release create stable-channel --prerelease --title "Update channel: stable" \
-              --notes "Update manifest for apps on the Stable channel. Not an installer — see the latest release instead."
-          gh release upload stable-channel latest.json --clobber
+        run: node .github/scripts/updates.mjs promote "$TAG"

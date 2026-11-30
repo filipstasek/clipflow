@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, exportOutput, SENT_TO_RESOLVE, TARGETS } from "../lib/api";
+  import { call, editorName, exportOutput, SENT_TO_RESOLVE, TARGETS } from "../lib/api";
   import { silence as s } from "../lib/session.svelte";
   import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
@@ -23,15 +23,15 @@
     Tight: { min_silence_ms: 300, padding_ms: 60, merge_gap_ms: 220, auto_margin_db: 10, keep_breaths: false },
   };
 
-  const ready = $derived(s.source === "file" ? !!s.path : !!app.resolve);
+  const ready = $derived(s.source === "file" ? !!s.path : !!app.editor);
 
   async function analyze() {
     if (!ready) return;
     s.result = null;
     s.analysis = null;
     try {
-      s.taskId = s.source === "resolve"
-        ? await call<number>("start_resolve_audio")
+      s.taskId = s.source === "live"
+        ? await call<number>("start_live_audio")
         : await call<number>("start_audio_analysis", { audio: { path: s.path } });
       const t = await app.wait(s.taskId);
       s.analysis = t.result as AnalysisResult;
@@ -66,15 +66,15 @@
     for (const c of s.result.proposals) c.accepted = v;
   }
 
-  /** Live link: Resolve builds a new, cut timeline from the current one. */
-  async function applyInResolve() {
+  /** Live link: the editor gets a new, cut timeline from the current one. */
+  async function applyInEditor() {
     if (!s.result) return;
     exporting = "davinci_resolve";
     try {
-      const r = await call<{ timeline: string; pieces: number }>("resolve_apply_cuts", {
+      const r = await call<{ timeline: string; pieces: number }>("live_apply_cuts", {
         cuts: $state.snapshot(s.result.proposals), durationS: s.result.duration_s, name: null,
       });
-      app.notify(`Created “${r.timeline}” in Resolve (${r.pieces} clips)`, "ok");
+      app.notify(`Created “${r.timeline}” in ${editorName(app.editor)} (${r.pieces} clips)`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     } finally {
@@ -112,7 +112,7 @@
       <div class="card">
         <div class="row">
           <SourcePicker bind:source={s.source} bind:path={s.path} />
-          <button class="btn primary" disabled={!ready || busy} onclick={analyze}><Icon name="wave" size={15} /> {s.source === "resolve" ? "Analyze timeline" : "Analyze audio"}</button>
+          <button class="btn primary" disabled={!ready || busy} onclick={analyze}><Icon name="wave" size={15} /> {s.source === "live" ? "Analyze timeline" : "Analyze audio"}</button>
         </div>
         {#if task}<div style="margin-top:12px"><ProgressRow {task} /></div>{/if}
       </div>
@@ -198,8 +198,8 @@
         <div class="card-head"><h2>Export</h2></div>
         <p class="muted small" style="margin-bottom:12px">Creates a timeline referencing your original media with the accepted cuts applied. Nothing is rendered.</p>
         <div class="col">
-          {#if s.source === "resolve"}
-            <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting || !app.resolve} onclick={applyInResolve}><Icon name="scissors" size={15} /> Apply cuts in Resolve</button>
+          {#if s.source === "live"}
+            <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting || !app.editor} onclick={applyInEditor}><Icon name="scissors" size={15} /> Apply cuts in {editorName(app.editor)}</button>
           {:else}
             <button class="btn primary" disabled={!s.result || !accepted.length || !!exporting} onclick={() => exportTo("davinci_resolve", true)}><Icon name="send" size={15} /> Send to Resolve</button>
           {/if}

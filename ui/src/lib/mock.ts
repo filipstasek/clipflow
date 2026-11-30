@@ -355,19 +355,19 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
         return { version: "0.2.0-beta.4", current: "0.1.0", notes: "Resolve live link\nStyled captions", date: null, channel: settings.update_channel };
       case "install_update":
         throw new Error("Updates are installed by the desktop app.");
-      case "resolve_disconnect":
+      case "live_disconnect":
         return null;
-      case "resolve_status":
-        return demoResolve;
-      case "resolve_timeline":
+      case "live_status":
+        return demoEditor;
+      case "live_timeline":
         return mockCall("import_editor_timeline", {});
-      case "start_resolve_audio":
+      case "start_live_audio":
         return mockCall("start_audio_analysis", { audio: { path: "Podcast E42 (timeline mix)" } });
-      case "resolve_apply_cuts":
+      case "live_apply_cuts":
         return { timeline: "Podcast E42 · ClipFlow cuts", pieces: 452, skipped: 0 };
-      case "resolve_build_multicam":
+      case "live_build_multicam":
         return { timeline: "Podcast E42 · ClipFlow multicam", pieces: 238, shots_without_media: 0 };
-      case "resolve_add_captions":
+      case "live_add_captions":
         return { added: (a.captions ?? []).length, styled: (a.captions ?? []).length, track: 4 };
       case "caption_presets":
         return { presets: captionPresets(), fonts: ["Montserrat", "Poppins", "Inter", "Bebas Neue", "Roboto", "Open Sans", "Anton", "Lato"] };
@@ -376,7 +376,9 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
       case "export_captions":
         return a.req.output;
       case "bridge_status":
-        return { inbox: "C:/Users/demo/ClipFlow/bridge/inbox", outbox: "C:/Users/demo/ClipFlow/bridge/outbox", latest: "C:/Users/demo/ClipFlow/bridge/inbox/Podcast E42_1795950000.fcpxml", latest_age_s: 240, resolve_scripts_dir: "C:/Users/demo/AppData/Roaming/Blackmagic Design/DaVinci Resolve/Support/Fusion/Scripts/Edit", resolve_scripts_installed: true };
+        return { inbox: "C:/Users/demo/ClipFlow/bridge/inbox", outbox: "C:/Users/demo/ClipFlow/bridge/outbox", latest: "C:/Users/demo/ClipFlow/bridge/inbox/Podcast E42_1795950000.fcpxml", latest_age_s: 240, resolve_scripts_dir: "C:/Users/demo/AppData/Roaming/Blackmagic Design/DaVinci Resolve/Support/Fusion/Scripts/Edit", resolve_scripts_installed: true, premiere_extension_dir: "C:/Users/demo/AppData/Roaming/Adobe/CEP/extensions/com.clipflow.premiere", premiere_extension_installed: demoEditor.editor === "premiere" };
+      case "install_premiere_extension":
+        return "C:/Users/demo/AppData/Roaming/Adobe/CEP/extensions/com.clipflow.premiere";
       case "install_resolve_scripts":
         return "C:/Users/demo/AppData/Roaming/Blackmagic Design/DaVinci Resolve/Support/Fusion/Scripts/Edit";
       case "bridge_output_path":
@@ -401,7 +403,11 @@ export async function mockCall<T>(cmd: string, a: any = {}): Promise<T> {
   return r as T;
 }
 
-const demoResolve = { time: Date.now() / 1000, project: "Podcast", timeline: "Podcast E42", version: "1", busy: false };
+// Preview the Premiere link with ?editor=premiere.
+const demoEditor = {
+  editor: (typeof location !== "undefined" && new URLSearchParams(location.search).get("editor") === "premiere" ? "premiere" : "resolve") as "resolve" | "premiere",
+  time: Date.now() / 1000, project: "Podcast", timeline: "Podcast E42", version: "1", busy: false,
+};
 
 // Fake resource stream.
 if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {

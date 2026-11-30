@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, errText } from "../lib/store.svelte";
-  import { call, exportOutput, pickTimeline, SENT_TO_RESOLVE, TARGETS } from "../lib/api";
+  import { call, editorName, exportOutput, pickTimeline, SENT_TO_RESOLVE, TARGETS } from "../lib/api";
   import { multicam as s, type MicRow } from "../lib/session.svelte";
   import { clock, duration, fileName, title } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
@@ -43,12 +43,12 @@
     bridge = await call<BridgeStatus>("bridge_status");
   });
 
-  /** From a timeline XML file, or live from Resolve when `path` is null. */
+  /** From a timeline XML file, or live from the editor when `path` is null. */
   async function loadTimeline(path: string | null, live = false) {
     if (!path && !live) return;
     try {
       const sug = live
-        ? await call<MulticamSuggestion>("resolve_timeline")
+        ? await call<MulticamSuggestion>("live_timeline")
         : await call<MulticamSuggestion>("import_editor_timeline", { path });
       s.live = live;
       s.cameras = sug.cameras;
@@ -145,12 +145,12 @@
     replanNow();
   }
 
-  /** Live link: Resolve builds a new timeline with the chosen camera per shot. */
-  async function buildInResolve() {
+  /** Live link: the editor gets a new timeline with the chosen camera per shot. */
+  async function buildInEditor() {
     if (!s.plan) return;
     try {
-      const r = await call<{ timeline: string; pieces: number }>("resolve_build_multicam", { shots: $state.snapshot(s.plan.shots), name: null });
-      app.notify(`Created “${r.timeline}” in Resolve (${r.pieces} clips)`, "ok");
+      const r = await call<{ timeline: string; pieces: number }>("live_build_multicam", { shots: $state.snapshot(s.plan.shots), name: null });
+      app.notify(`Created “${r.timeline}” in ${editorName(app.editor)} (${r.pieces} clips)`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     }
@@ -206,8 +206,8 @@
         {#if bridge?.latest}<br />Latest from Resolve: <b style="color:var(--text)">{fileName(bridge.latest)}</b>{bridge.latest_age_s != null ? ` · ${bridge.latest_age_s < 3600 ? Math.round(bridge.latest_age_s / 60) + " min ago" : "earlier"}` : ""}{/if}
       </p>
     </div>
-    {#if app.resolve}
-      <button class="btn primary" onclick={() => loadTimeline(null, true)}><Icon name="link" size={15} /> Use “{app.resolve.timeline ?? "timeline"}”</button>
+    {#if app.editor}
+      <button class="btn primary" onclick={() => loadTimeline(null, true)}><Icon name="link" size={15} /> Use “{app.editor.timeline ?? "timeline"}”</button>
     {:else}
       <button class="btn primary" disabled={!bridge?.latest} title={bridge?.latest ? "" : "In Resolve: Workspace › Scripts › ClipFlow"} onclick={() => loadTimeline(bridge!.latest)}><Icon name="download" size={15} /> Load from Resolve</button>
     {/if}
@@ -317,8 +317,8 @@
           {/each}
         </div>
         <div class="row" style="align-self:flex-end">
-          {#if s.live && app.resolve}
-            <button class="btn primary" onclick={buildInResolve}><Icon name="camera" size={15} /> Build edit in Resolve</button>
+          {#if s.live && app.editor}
+            <button class="btn primary" onclick={buildInEditor}><Icon name="camera" size={15} /> Build edit in {editorName(app.editor)}</button>
           {:else}
             <button class="btn primary" onclick={() => exportTo("davinci_resolve", true)}><Icon name="send" size={15} /> Send to Resolve</button>
           {/if}

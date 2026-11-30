@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app, errText } from "../lib/store.svelte";
-  import { call, exportOutput, SENT_TO_RESOLVE } from "../lib/api";
+  import { call, editorName, exportOutput, SENT_TO_RESOLVE } from "../lib/api";
   import { captions as s, transcribe } from "../lib/session.svelte";
   import { clock, fileName, fileStem } from "../lib/format";
   import Icon from "../lib/Icon.svelte";
@@ -71,15 +71,17 @@
 
   let adding = $state(false);
 
-  /** Live link: styled Text+ clips on a new track of the open timeline. */
-  async function addToResolve() {
+  /** Live link: Text+ clips in Resolve, a caption track in Premiere. */
+  async function addToEditor() {
     if (!s.style) return;
     adding = true;
     try {
-      const r = await call<{ added: number; styled: number; track: number }>("resolve_add_captions", {
+      const r = await call<{ added: number; styled: number; track: number }>("live_add_captions", {
         captions: $state.snapshot(s.captions), style: $state.snapshot(s.style),
       });
-      app.notify(`Added ${r.added} captions on V${r.track}${r.styled < r.added ? ` (${r.added - r.styled} without style)` : ""}`, "ok");
+      app.notify(app.editor?.editor === "premiere"
+        ? `Added ${r.added} captions as a caption track`
+        : `Added ${r.added} captions on V${r.track}${r.styled < r.added ? ` (${r.added - r.styled} without style)` : ""}`, "ok");
     } catch (e) {
       app.notify(errText(e), "err");
     } finally {
@@ -222,8 +224,8 @@
         <div class="card">
           <div class="card-head"><h2>Export</h2></div>
           <div class="col">
-            {#if app.resolve}
-              <button class="btn primary" disabled={!s.captions.length || adding} onclick={addToResolve}><Icon name="cc" size={15} /> Add to “{app.resolve.timeline ?? "timeline"}” in Resolve</button>
+            {#if app.editor}
+              <button class="btn primary" disabled={!s.captions.length || adding} onclick={addToEditor}><Icon name="cc" size={15} /> Add to “{app.editor.timeline ?? "timeline"}” in {editorName(app.editor)}</button>
             {:else}
               <button class="btn primary" disabled={!s.captions.length} onclick={() => exportAs("fcpxml", true)}><Icon name="upload" size={15} /> Send to DaVinci Resolve</button>
             {/if}

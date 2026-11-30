@@ -79,7 +79,7 @@ impl Ffmpeg {
         self
     }
 
-    fn command(&self, program: &Path) -> Command {
+    pub(crate) fn command(&self, program: &Path) -> Command {
         let mut cmd = Command::new(program);
         hide_window(&mut cmd);
         priority::apply_to_command(&mut cmd, self.priority);

@@ -171,6 +171,72 @@ pub fn resolve_scripts_installed() -> bool {
     resolve_scripts_dir().map(|d| RESOLVE_SCRIPTS.iter().all(|(n, _)| d.join(n).exists())).unwrap_or(false)
 }
 
+// ---------------------------------------------------------------- Premiere extension
+
+/// Where Premiere Pro (CEP) loads per-user extensions from.
+pub fn premiere_extension_dir() -> Option<PathBuf> {
+    let home = directories::UserDirs::new()?.home_dir().to_path_buf();
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData").join("Roaming"))
+    } else if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        return None;
+    };
+    Some(base.join("Adobe").join("CEP").join("extensions").join("com.clipflow.premiere"))
+}
+
+pub const PREMIERE_EXTENSION: &[(&str, &str)] = &[
+    ("CSXS/manifest.xml", include_str!("../../../integrations/premiere/CSXS/manifest.xml")),
+    ("bridge.html", include_str!("../../../integrations/premiere/bridge.html")),
+    ("panel.html", include_str!("../../../integrations/premiere/panel.html")),
+    ("bridge.js", include_str!("../../../integrations/premiere/bridge.js")),
+    ("host.jsx", include_str!("../../../integrations/premiere/host.jsx")),
+];
+
+/// Copy the extension and allow unsigned extensions (CEP "PlayerDebugMode",
+/// per user, for the CEP versions Premiere 2021–2026 use).
+pub fn install_premiere_extension() -> Result<PathBuf> {
+    let dir = premiere_extension_dir().ok_or_else(|| CoreError::Unsupported("Premiere Pro runs on Windows and macOS only".into()))?;
+    for (name, body) in PREMIERE_EXTENSION {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, body)?;
+    }
+    for v in 9..=14 {
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = std::process::Command::new("reg");
+            c.args(["add", &format!("HKCU\\Software\\Adobe\\CSXS.{v}"), "/v", "PlayerDebugMode", "/t", "REG_SZ", "/d", "1", "/f"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("defaults");
+            c.args(["write", &format!("com.adobe.CSXS.{v}"), "PlayerDebugMode", "1"]);
+            c
+        };
+        crate::util::hide_window(&mut cmd);
+        let ok = cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return Err(CoreError::Invalid("could not allow the ClipFlow extension in Premiere's settings".into()));
+        }
+    }
+    Ok(dir)
+}
+
+pub fn premiere_extension_installed() -> bool {
+    premiere_extension_dir().map(|d| d.join("CSXS/manifest.xml").exists()).unwrap_or(false)
+}
+
+/// After an app update: rewrite an installed extension that is out of date.
+pub fn refresh_installed_premiere_extension() -> bool {
+    let Some(dir) = premiere_extension_dir() else { return false };
+    let outdated = PREMIERE_EXTENSION
+        .iter()
+        .any(|(n, body)| std::fs::read_to_string(dir.join(n)).map(|cur| cur != *body).unwrap_or(true));
+    premiere_extension_installed() && outdated && install_premiere_extension().is_ok()
+}
+
 // ---------------------------------------------------------------- helpers
 
 /// file://localhost/C%3a/My%20Clips/a.mp4 → C:/My Clips/a.mp4
@@ -410,7 +476,7 @@ fn walk_spine(
 // ---------------------------------------------------------------- Resolve live
 
 /// Convert the `timeline_info` answer of the Resolve script.
-pub fn from_resolve_live(v: &serde_json::Value) -> Result<ImportedTimeline> {
+pub fn from_live(v: &serde_json::Value) -> Result<ImportedTimeline> {
     let fps = v["fps"].as_f64().filter(|f| *f > 0.0).ok_or_else(|| CoreError::Invalid("timeline has no frame rate".into()))?;
     let start = v["start_frame"].as_f64().unwrap_or(0.0);
     let clips: Vec<ImportedClip> = v["clips"]
@@ -434,7 +500,7 @@ pub fn from_resolve_live(v: &serde_json::Value) -> Result<ImportedTimeline> {
     let duration_s = v["end_frame"].as_f64().map(|e| (e - start) / fps).unwrap_or(0.0);
     Ok(ImportedTimeline {
         name: v["name"].as_str().unwrap_or("Timeline").to_string(),
-        format: "DaVinci Resolve (live)".into(),
+        format: "Live timeline".into(),
         rate: FrameRate::new((fps * 1000.0).round() as u32, 1000).normalized(),
         duration_s,
         clips,
@@ -585,7 +651,7 @@ mod tests {
                 {"kind": "audio", "track": 1, "name": "zoom.wav", "path": "/m/zoom.wav", "start_frame": 86413, "end_frame": 87900, "left_offset": 0}
             ]
         });
-        let t = from_resolve_live(&v).unwrap();
+        let t = from_live(&v).unwrap();
         assert_eq!(t.duration_s, 60.0);
         let s = suggest_multicam(t);
         assert_eq!(s.cameras.len(), 2);

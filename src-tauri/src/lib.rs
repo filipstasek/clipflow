@@ -16,7 +16,8 @@ use clipflow_core::benchmark::{self, BenchConfig};
 use clipflow_core::chunking::ChunkPlan;
 use clipflow_core::diarization::{self, MicActivityParams, SpeakerTurn};
 use clipflow_core::editor_import;
-use clipflow_core::resolve_live;
+use clipflow_core::live::{self, Editor};
+use clipflow_core::premiere;
 use clipflow_core::captions;
 use clipflow_core::export::{self, ExportTarget, SourceMedia, Timeline};
 use clipflow_core::hardware::{self, HardwareInfo};
@@ -480,6 +481,8 @@ struct BridgeStatus {
     latest_age_s: Option<u64>,
     resolve_scripts_dir: Option<PathBuf>,
     resolve_scripts_installed: bool,
+    premiere_extension_dir: Option<PathBuf>,
+    premiere_extension_installed: bool,
 }
 
 #[tauri::command]
@@ -496,6 +499,8 @@ fn bridge_status() -> BridgeStatus {
         latest_age_s,
         resolve_scripts_dir: editor_import::resolve_scripts_dir(),
         resolve_scripts_installed: editor_import::resolve_scripts_installed(),
+        premiere_extension_dir: editor_import::premiere_extension_dir(),
+        premiere_extension_installed: editor_import::premiere_extension_installed(),
     }
 }
 
@@ -523,43 +528,71 @@ fn bridge_output_path(name: String, ext: String) -> Cmd<PathBuf> {
     Ok(dir.join(format!("{}_{stamp}.{ext}", safe.trim())))
 }
 
-// ---------------------------------------------------------------- Resolve live link
+// ---------------------------------------------------------------- live link (Resolve / Premiere)
 
-/// Heartbeat of the ClipFlow window inside Resolve, if it is open.
+/// Heartbeat of the connected editor, if any.
 #[tauri::command]
-fn resolve_status() -> Option<resolve_live::Heartbeat> {
-    resolve_live::status()
+fn live_status() -> Option<live::Heartbeat> {
+    live::connected()
 }
 
 #[tauri::command]
-fn resolve_disconnect() -> Cmd<()> {
-    resolve_live::disconnect().map_err(err)
+fn live_disconnect() -> Cmd<()> {
+    let ed = live::connected().map(|h| h.editor).ok_or("No editor is connected")?;
+    live::disconnect(ed).map_err(err)
 }
 
-fn resolve_call(action: &'static str, params: serde_json::Value, timeout: Duration) -> Cmd<serde_json::Value> {
-    resolve_live::call(action, params, timeout, &std::sync::atomic::AtomicBool::new(false)).map_err(err)
+fn connected_editor() -> Cmd<Editor> {
+    live::connected()
+        .map(|h| h.editor)
+        .ok_or_else(|| "No editor connected — in Resolve run Workspace › Scripts › ClipFlow, or open Premiere Pro with the ClipFlow extension".to_string())
 }
 
-/// Cameras, microphones and offsets straight from the current Resolve timeline.
+fn live_call(ed: Editor, action: &str, params: serde_json::Value, timeout: Duration) -> Cmd<serde_json::Value> {
+    live::call(ed, action, params, timeout, &std::sync::atomic::AtomicBool::new(false)).map_err(err)
+}
+
+/// The editor's current timeline: raw answer and parsed clips.
+fn live_info(ed: Editor) -> CoreResult<(serde_json::Value, editor_import::ImportedTimeline)> {
+    let v = live::call(ed, "timeline_info", json!({}), Duration::from_secs(30), &std::sync::atomic::AtomicBool::new(false))?;
+    let mut t = editor_import::from_live(&v)?;
+    t.format = format!("{} (live)", ed.label());
+    Ok((v, t))
+}
+
+/// Cameras, microphones and offsets straight from the editor's current timeline.
 #[tauri::command]
-async fn resolve_timeline() -> Cmd<editor_import::MulticamSuggestion> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let v = resolve_call("timeline_info", json!({}), Duration::from_secs(30))?;
-        editor_import::from_resolve_live(&v).map(editor_import::suggest_multicam).map_err(err)
-    })
-    .await
-    .map_err(err)?
+async fn live_timeline() -> Cmd<editor_import::MulticamSuggestion> {
+    let ed = connected_editor()?;
+    tauri::async_runtime::spawn_blocking(move || live_info(ed).map(|(_, t)| editor_import::suggest_multicam(t)).map_err(err))
+        .await
+        .map_err(err)?
 }
 
-/// Render the current timeline's audio in Resolve, then analyse it like a file.
-/// Times in the result are timeline times.
+/// The timeline's audio (Resolve renders it, for Premiere ClipFlow mixes the
+/// clips itself), then analysed like a file. Times are timeline times.
 #[tauri::command]
-fn start_resolve_audio(state: State<'_, Shared>) -> TaskId {
+fn start_live_audio(state: State<'_, Shared>) -> Cmd<TaskId> {
+    let ed = connected_editor()?;
     let s = state.inner().clone();
-    state.queue.submit(TaskSpec::new(TaskKind::AudioAnalysis, "Analyze Resolve timeline", move |ctx| {
-        ctx.progress(0.02, "Rendering timeline audio in Resolve");
-        let v = resolve_live::call("render_audio", json!({}), Duration::from_secs(4 * 3600), ctx.cancel_flag())?;
-        let path = PathBuf::from(v["path"].as_str().ok_or_else(|| CoreError::Invalid("Resolve returned no file".into()))?);
+    Ok(state.queue.submit(TaskSpec::new(TaskKind::AudioAnalysis, format!("Analyze {} timeline", ed.label()), move |ctx| {
+        let (path, timeline) = match ed {
+            Editor::Resolve => {
+                ctx.progress(0.02, "Rendering timeline audio in Resolve");
+                let v = live::call(ed, "render_audio", json!({}), Duration::from_secs(4 * 3600), ctx.cancel_flag())?;
+                let path = PathBuf::from(v["path"].as_str().ok_or_else(|| CoreError::Invalid("Resolve returned no file".into()))?);
+                (path, v["timeline"].clone())
+            }
+            Editor::Premiere => {
+                ctx.progress(0.02, "Reading the Premiere sequence");
+                let (v, t) = live_info(ed)?;
+                ctx.progress(0.05, "Mixing the sequence audio");
+                let out = live::work_file(ed, "wav")?;
+                let ff = s.ffmpeg().map_err(CoreError::Media)?;
+                premiere::mix_audio(&ff, &t, &out, ctx.cancel_flag())?;
+                (out, v["name"].clone())
+            }
+        };
         let audio = AudioRef { path: path.clone(), stream: 0, channel: None, offset_s: 0.0 };
         let (key, env, info) = ensure_envelope(&s, ctx, &audio, 0.5, 0.5)?;
         Ok(json!({
@@ -568,54 +601,105 @@ fn start_resolve_audio(state: State<'_, Shared>) -> TaskId {
             "window_ms": env.window_ms,
             "overview": env.overview(1600),
             "media": info,
-            "timeline": v["timeline"],
+            "timeline": timeline,
             "path": path,
         }))
-    }))
+    })))
 }
 
-/// Build a new, cut timeline in Resolve from accepted silence cuts.
+/// Premiere: write a ClipFlow sequence as FCP7 XML and have Premiere import and open it.
+fn premiere_import(s: &AppState, v: &serde_json::Value, t: &editor_import::ImportedTimeline, seq: &premiere::Sequence, name: String) -> Cmd<serde_json::Value> {
+    let ff = s.ffmpeg().ok();
+    let media = premiere::probe_media(ff.as_ref(), t);
+    let width = v["width"].as_u64().unwrap_or(1920) as u32;
+    let height = v["height"].as_u64().unwrap_or(1080) as u32;
+    let xml = premiere::to_xml(&name, t.rate, width, height, seq, &media);
+    let path = live::work_file(Editor::Premiere, "xml").map_err(err)?;
+    write_text(&path, &xml).map_err(err)?;
+    live_call(Editor::Premiere, "import_sequence", json!({ "path": path, "name": name, "pieces": seq.pieces() }), Duration::from_secs(600))
+}
+
+/// A new, cut timeline in the editor from accepted silence cuts.
 #[tauri::command]
-async fn resolve_apply_cuts(cuts: Vec<CutProposal>, duration_s: f64, name: Option<String>) -> Cmd<serde_json::Value> {
-    let kept: Vec<[f64; 2]> = silence::kept_ranges(duration_s, &cuts).into_iter().map(|(a, b)| [a, b]).collect();
-    tauri::async_runtime::spawn_blocking(move || resolve_call("apply_cuts", json!({ "kept": kept, "name": name }), Duration::from_secs(600)))
-        .await
-        .map_err(err)?
+async fn live_apply_cuts(state: State<'_, Shared>, cuts: Vec<CutProposal>, duration_s: f64, name: Option<String>) -> Cmd<serde_json::Value> {
+    let ed = connected_editor()?;
+    let kept = silence::kept_ranges(duration_s, &cuts);
+    let s = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match ed {
+        Editor::Resolve => {
+            let kept: Vec<[f64; 2]> = kept.into_iter().map(|(a, b)| [a, b]).collect();
+            live_call(ed, "apply_cuts", json!({ "kept": kept, "name": name }), Duration::from_secs(600))
+        }
+        Editor::Premiere => {
+            let (v, t) = live_info(ed).map_err(err)?;
+            let seq = premiere::cut_sequence(&t, &kept).map_err(err)?;
+            premiere_import(&s, &v, &t, &seq, name.unwrap_or_else(|| format!("{} (ClipFlow cuts)", t.name)))
+        }
+    })
+    .await
+    .map_err(err)?
 }
 
-/// Styled Text+ captions on a new track of the current Resolve timeline.
+/// Captions on the editor's current timeline: styled Text+ in Resolve, a
+/// subtitle caption track in Premiere.
 #[tauri::command]
-async fn resolve_add_captions(captions: Vec<captions::Caption>, style: captions::CaptionStyle) -> Cmd<serde_json::Value> {
-    let caps: Vec<serde_json::Value> = captions
-        .iter()
-        .map(|c| {
-            let text = c.lines.join("\n");
-            // Uppercase here: Lua's upper() mangles diacritics.
-            let text = if style.uppercase { text.to_uppercase() } else { text };
-            json!([c.start_s, c.end_s, text])
-        })
-        .collect();
-    tauri::async_runtime::spawn_blocking(move || resolve_call("add_captions", json!({ "captions": caps, "style": style }), Duration::from_secs(900)))
-        .await
-        .map_err(err)?
+async fn live_add_captions(captions: Vec<captions::Caption>, style: captions::CaptionStyle) -> Cmd<serde_json::Value> {
+    let ed = connected_editor()?;
+    tauri::async_runtime::spawn_blocking(move || match ed {
+        Editor::Resolve => {
+            let caps: Vec<serde_json::Value> = captions
+                .iter()
+                .map(|c| {
+                    let text = c.lines.join("\n");
+                    // Uppercase here: Lua's upper() mangles diacritics.
+                    let text = if style.uppercase { text.to_uppercase() } else { text };
+                    json!([c.start_s, c.end_s, text])
+                })
+                .collect();
+            live_call(ed, "add_captions", json!({ "captions": caps, "style": style }), Duration::from_secs(900))
+        }
+        Editor::Premiere => {
+            let path = live::work_file(ed, "srt").map_err(err)?;
+            write_text(&path, &captions::to_srt(&captions, &style)).map_err(err)?;
+            live_call(ed, "add_captions", json!({ "path": path, "count": captions.len() }), Duration::from_secs(300))
+        }
+    })
+    .await
+    .map_err(err)?
 }
 
-/// Build the multicam edit as a new Resolve timeline. Cameras must come from
+/// The multicam edit as a new timeline in the editor. Cameras must come from
 /// the live timeline (ids "v<track>").
 #[tauri::command]
-async fn resolve_build_multicam(shots: Vec<Shot>, name: Option<String>) -> Cmd<serde_json::Value> {
-    let mut list = Vec::with_capacity(shots.len());
-    for sh in &shots {
-        let track: usize = sh
-            .camera_id
-            .strip_prefix('v')
-            .and_then(|t| t.parse().ok())
-            .ok_or("Load the cameras from the Resolve timeline first (Use current timeline)")?;
-        list.push(json!([sh.start_s, sh.end_s, track]));
-    }
-    tauri::async_runtime::spawn_blocking(move || resolve_call("build_multicam", json!({ "shots": list, "name": name }), Duration::from_secs(600)))
-        .await
-        .map_err(err)?
+async fn live_build_multicam(state: State<'_, Shared>, shots: Vec<Shot>, name: Option<String>) -> Cmd<serde_json::Value> {
+    let ed = connected_editor()?;
+    let s = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match ed {
+        Editor::Resolve => {
+            let mut list = Vec::with_capacity(shots.len());
+            for sh in &shots {
+                let track: usize = sh
+                    .camera_id
+                    .strip_prefix('v')
+                    .and_then(|t| t.parse().ok())
+                    .ok_or("Load the cameras from the Resolve timeline first (Use current timeline)")?;
+                list.push(json!([sh.start_s, sh.end_s, track]));
+            }
+            live_call(ed, "build_multicam", json!({ "shots": list, "name": name }), Duration::from_secs(600))
+        }
+        Editor::Premiere => {
+            let (v, t) = live_info(ed).map_err(err)?;
+            let seq = premiere::multicam_sequence(&t, &shots).map_err(err)?;
+            premiere_import(&s, &v, &t, &seq, name.unwrap_or_else(|| format!("{} (ClipFlow multicam)", t.name)))
+        }
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn install_premiere_extension() -> Cmd<PathBuf> {
+    editor_import::install_premiere_extension().map_err(err)
 }
 
 // ---------------------------------------------------------------- updates
@@ -782,6 +866,9 @@ pub fn run() {
             if editor_import::refresh_installed_resolve_scripts() {
                 log::info!("Updated the ClipFlow scripts in DaVinci Resolve");
             }
+            if editor_import::refresh_installed_premiere_extension() {
+                log::info!("Updated the ClipFlow extension for Premiere Pro");
+            }
 
             // Look for updates in the background; only tell the UI, never install.
             if state.settings.read().check_updates_on_start {
@@ -818,15 +905,15 @@ pub fn run() {
                     };
                     let _ = handle.emit("resources", &snap);
                     if tick % 2 == 0 {
-                        resolve_live::touch_app();
-                        let _ = handle.emit("resolve", &resolve_live::status());
+                        live::touch_app();
+                        let _ = handle.emit("editor", &live::connected());
                     }
                     if tick % 5 == 0 {
                         state.host.unload_if_idle(Duration::from_secs(idle));
                     }
                     if tick % 120 == 0 {
                         state.cache().enforce();
-                        resolve_live::clean_old_renders();
+                        live::clean_old_renders();
                     }
                 }
             })?;
@@ -865,13 +952,14 @@ pub fn run() {
             bridge_status,
             check_update,
             install_update,
-            resolve_status,
-            resolve_disconnect,
-            resolve_timeline,
-            start_resolve_audio,
-            resolve_apply_cuts,
-            resolve_add_captions,
-            resolve_build_multicam,
+            live_status,
+            live_disconnect,
+            live_timeline,
+            start_live_audio,
+            live_apply_cuts,
+            live_add_captions,
+            live_build_multicam,
+            install_premiere_extension,
             caption_presets,
             build_captions,
             export_captions,

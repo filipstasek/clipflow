@@ -38,3 +38,13 @@ jobs:
       - name: ClipFlow.lua against the mock Resolve API
         working-directory: integrations/resolve
         run: HOME=$(mktemp -d) luajit test/run.lua
+
+  premiere-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Premiere extension against a mock Premiere
+        run: node integrations/premiere/test/run.js

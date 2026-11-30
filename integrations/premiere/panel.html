@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ClipFlow</title>
+<style>
+  body { margin: 0; padding: 12px; font: 12px/1.4 -apple-system, "Segoe UI", sans-serif; background: #232323; color: #c8c8c8; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 4px; background: #5a5a5a; flex: none; }
+  .dot.on { background: #e8a33d; }
+  p { margin: 8px 0 12px; color: #8f8f8f; }
+  button { font: inherit; color: #e6e6e6; background: #3a3a3a; border: 1px solid #4a4a4a; border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+  button:hover { background: #444; }
+</style>
+</head>
+<body>
+<div class="row"><span id="dot" class="dot"></span><b id="state">ClipFlow</b></div>
+<p id="detail">Checking…</p>
+<button id="toggle">Disconnect</button>
+<script src="bridge.js"></script>
+<script>
+  // Status only. The hidden bridge does the work; if Premiere did not start
+  // it, this panel runs one itself.
+  var fs = require("fs"), path = require("path");
+  var api = window.ClipFlowBridge, dir = api.DIR;
+  var cep = window.__adobe_cep__;
+  var own = null, sawLive = false, opened = Date.now() / 1000;
+  function read(name) { try { return JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch (e) { return null; } }
+  function flag(name) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), "1"); }
+  function render() {
+    var now = Date.now() / 1000;
+    var hb = read("heartbeat.json"), appj = read("app.json");
+    var live = hb && now - hb.time <= 5;
+    var app = appj && now - appj.time <= 15;
+    if (live) sawLive = true;
+    // Never saw the hidden bridge: Premiere did not start it, so run one here.
+    if (!sawLive && !own && now - opened > 4) {
+      own = api.createBridge({ owner: "panel", evalScript: function (s, cb) { cep.evalScript(s, cb); } });
+      own.start();
+    }
+    document.getElementById("dot").className = "dot" + (live && app ? " on" : "");
+    document.getElementById("state").textContent = !live ? "Disconnected" : app ? "Connected to ClipFlow" : "Waiting for ClipFlow";
+    document.getElementById("detail").textContent = !live
+      ? "ClipFlow cannot reach this Premiere window."
+      : app ? (hb.timeline ? "Sequence: " + hb.timeline : "Open a sequence to work on it.") : "Open the ClipFlow app.";
+    document.getElementById("toggle").textContent = live ? "Disconnect" : "Connect";
+  }
+  document.getElementById("toggle").onclick = function () {
+    var hb = read("heartbeat.json");
+    flag(hb && Date.now() / 1000 - hb.time <= 5 ? "stop.flag" : "start.flag");
+    setTimeout(render, 800);
+  };
+  render();
+  setInterval(render, 1000);
+</script>
+</body>
+</html>

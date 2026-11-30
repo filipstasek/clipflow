@@ -1,25 +1,26 @@
 <script lang="ts">
   // Choose where audio comes from: a media file, or the timeline that is open
-  // in DaVinci Resolve (live link through the ClipFlow script).
+  // in Resolve or Premiere Pro (live link).
   import { app } from "../store.svelte";
+  import { editorName } from "../api";
   import FilePick from "./FilePick.svelte";
   let { source = $bindable("file"), path = $bindable(null), label = "Choose a video or audio file" }: {
-    source?: "file" | "resolve"; path?: string | null; label?: string;
+    source?: "file" | "live"; path?: string | null; label?: string;
   } = $props();
-  const r = $derived(app.resolve);
+  const r = $derived(app.editor);
 </script>
 
 <div class="sp">
   <div class="seg">
     <button class:on={source === "file"} onclick={() => (source = "file")}>File</button>
-    <button class:on={source === "resolve"} onclick={() => (source = "resolve")}>Resolve timeline</button>
+    <button class:on={source === "live"} onclick={() => (source = "live")}>{r ? `${editorName(r)} timeline` : "Editor timeline"}</button>
   </div>
   {#if source === "file"}
     <div class="grow"><FilePick bind:path {label} /></div>
   {:else if r}
     <div class="grow live"><span class="dot ok"></span><span>{r.timeline ?? "No timeline open"}</span><span class="muted small">{r.project ?? ""}</span></div>
   {:else}
-    <div class="grow live muted"><span class="dot"></span>In Resolve open <b>Workspace › Scripts › ClipFlow</b></div>
+    <div class="grow live muted"><span class="dot"></span>Resolve: <b>Workspace › Scripts › ClipFlow</b> · Premiere: open it with the ClipFlow extension</div>
   {/if}
 </div>
 

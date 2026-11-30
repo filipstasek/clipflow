@@ -367,9 +367,12 @@ export interface BridgeStatus {
   latest_age_s: number | null;
   resolve_scripts_dir: string | null;
   resolve_scripts_installed: boolean;
+  premiere_extension_dir: string | null;
+  premiere_extension_installed: boolean;
 }
 
-export interface ResolveStatus {
+export interface LiveStatus {
+  editor: "resolve" | "premiere";
   time: number;
   project: string | null;
   timeline: string | null;

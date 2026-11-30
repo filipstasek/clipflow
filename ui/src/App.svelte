@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "./lib/store.svelte";
-  import { isTauri } from "./lib/api";
+  import { editorName, isTauri } from "./lib/api";
   import { bytes, title } from "./lib/format";
   import Icon from "./lib/Icon.svelte";
   import Overview from "./pages/Overview.svelte";
@@ -73,9 +73,9 @@
       {#if app.update}
         <button class="upd" onclick={() => (app.page = "settings")}>Version {app.update.version} available</button>
       {/if}
-      <div class="link" title={app.resolve ? `Connected to ${app.resolve.project ?? "Resolve"}` : "In Resolve: Workspace › Scripts › ClipFlow"}>
-        <span class="ldot" class:on={!!app.resolve}></span>
-        <span class="grow">{app.resolve ? `Resolve · ${app.resolve.timeline ?? "no timeline"}` : "Resolve not connected"}</span>
+      <div class="link" title={app.editor ? `Connected to ${app.editor.project ?? editorName(app.editor)}` : "Resolve: Workspace › Scripts › ClipFlow · Premiere: install the extension in Settings"}>
+        <span class="ldot" class:on={!!app.editor}></span>
+        <span class="grow">{app.editor ? `${editorName(app.editor)} · ${app.editor.timeline ?? "no timeline"}` : "No editor connected"}</span>
       </div>
       {#if res}
         <div class="live">

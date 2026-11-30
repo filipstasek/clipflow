@@ -43,6 +43,11 @@ export const TARGETS = {
   davinci_resolve: { ext: "fcpxml", label: "DaVinci Resolve FCPXML", app: "DaVinci Resolve" },
 } as const;
 
+/** Short name of the connected editor, for labels. */
+export function editorName(s: { editor: "resolve" | "premiere" } | null): string {
+  return s?.editor === "premiere" ? "Premiere" : "Resolve";
+}
+
 export const SENT_TO_RESOLVE = "Sent to Resolve — run Workspace › Scripts › ClipFlow - Import Result";
 
 /** Output path for an export: a save dialog, or the Resolve bridge outbox. */

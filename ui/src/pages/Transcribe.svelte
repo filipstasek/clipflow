@@ -26,16 +26,16 @@
     models = await call<ModelStatus[]>("list_models");
   });
 
-  const ready = $derived(s.source === "file" ? !!s.path : !!app.resolve);
+  const ready = $derived(s.source === "file" ? !!s.path : !!app.editor);
 
   async function start() {
     if (!ready) return;
     s.transcript = null;
     try {
       let path = s.path;
-      if (s.source === "resolve") {
-        // Resolve renders the timeline mix; times are then timeline times.
-        s.taskId = await call<number>("start_resolve_audio");
+      if (s.source === "live") {
+        // The editor timeline's mix; times are then timeline times.
+        s.taskId = await call<number>("start_live_audio");
         path = (await app.wait(s.taskId)).result.path as string;
       }
       s.taskId = await call<number>("start_transcription", {
