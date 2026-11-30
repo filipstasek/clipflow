@@ -24,12 +24,12 @@ jobs:
       - name: Download and repack
         run: |
           set -euo pipefail
-          mkdir -p out work && cd work
+          mkdir -p out work && OUT="$PWD/out" && cd work
           page=$(curl -fsSL https://ffmpeg.martin-riedl.de/)
           # Newest release build (…/<id>_<x.y>/) per platform.
           latest() { echo "$page" | grep -oE "/download/$1/[0-9]+_[0-9]+\.[0-9.]+/ffmpeg\.zip" | head -1 | sed 's|/ffmpeg\.zip$||'; }
           pack() { # key, folder with ffmpeg + ffprobe
-            (cd "$2" && zip -9 -q "../../out/ffmpeg-$1.zip" ffmpeg* ffprobe*)
+            (cd "$2" && zip -9 -q "$OUT/ffmpeg-$1.zip" ffmpeg* ffprobe*)
           }
           for pair in macos/arm64:macos-aarch64 macos/amd64:macos-x86_64 linux/amd64:linux-x86_64; do
             src=${pair%%:*}; key=${pair##*:}
