@@ -147,7 +147,14 @@ function compareVersions(a, b) {
 
 function publish(tag) {
   ensureChannel("beta-channel", "Update channel: beta", "Update files for apps on the Beta channel. Not an installer — download from the newest release instead.");
-  const manifest = readManifest(tag) ?? readManifest("beta-channel", `manifest-${tag.replace(/^v/, "")}.json`);
+  const version = tag.replace(/^v/, "");
+  const sameVersion = (m) => (m && m.version === version ? m : null);
+  // Older releases: the manifest may only survive in a channel that points at this version.
+  const manifest =
+    readManifest(tag) ??
+    readManifest("beta-channel", `manifest-${version}.json`) ??
+    sameVersion(readManifest("stable-channel")) ??
+    sameVersion(readManifest("beta-channel"));
   if (!manifest) throw new Error(`${tag} has no update manifest`);
   moveInto(manifest, "beta-channel");
   writeJson("beta-channel", `manifest-${manifest.version}.json`, manifest);
