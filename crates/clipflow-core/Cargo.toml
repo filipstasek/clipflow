@@ -26,6 +26,7 @@ directories.workspace = true
 roxmltree = "0.21"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 whisper-rs = { version = "0.16", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -103,33 +103,71 @@ pub fn mix_graph(t: &ImportedTimeline, tracks: Option<&[usize]>) -> Result<(Vec<
     Ok((inputs, g))
 }
 
-/// Mix the sequence's audio into a WAV file (mono 16 kHz, timeline time).
+/// How the filter graph reaches FFmpeg. Long graphs (timelines with
+/// hundreds of clips) exceed the Windows command-line limit (32 K chars),
+/// so they go through a file; the option for that differs between FFmpeg
+/// versions (`-/filter_complex` from 7.1, `-filter_complex_script` before).
+#[derive(Clone, Copy, PartialEq)]
+enum GraphArg {
+    Inline,
+    File,
+    LegacyFile,
+}
+
+const INLINE_LIMIT: usize = 8_000;
+
+/// Mix the timeline's audio into a WAV file (mono 16 kHz, timeline time).
 pub fn mix_audio(ff: &Ffmpeg, t: &ImportedTimeline, tracks: Option<&[usize]>, out: &Path, cancel: &AtomicBool) -> Result<()> {
     let (inputs, mut graph) = mix_graph(t, tracks)?;
-    // Pad trailing silence so the file is exactly as long as the sequence.
+    // Pad trailing silence so the file is exactly as long as the timeline.
     if t.duration_s > 0.0 {
         graph = graph.replace("[mix]", "[m];[m]apad[mix]");
     }
+    if graph.len() <= INLINE_LIMIT {
+        return run_mix(ff, &inputs, GraphArg::Inline, &graph, t.duration_s, out, cancel);
+    }
+    let script = out.with_extension("graph.txt");
+    std::fs::write(&script, &graph)?;
+    let mut result = run_mix(ff, &inputs, GraphArg::File, &script.to_string_lossy(), t.duration_s, out, cancel);
+    if matches!(&result, Err(CoreError::Media(m)) if m.contains("nrecognized option") || m.contains("Option not found")) {
+        result = run_mix(ff, &inputs, GraphArg::LegacyFile, &script.to_string_lossy(), t.duration_s, out, cancel);
+    }
+    let _ = std::fs::remove_file(&script);
+    result
+}
+
+fn run_mix(ff: &Ffmpeg, inputs: &[PathBuf], how: GraphArg, graph: &str, duration_s: f64, out: &Path, cancel: &AtomicBool) -> Result<()> {
     let mut cmd = ff.command(&ff.ffmpeg);
     cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
-    for p in &inputs {
+    for p in inputs {
         cmd.arg("-i").arg(p);
     }
-    cmd.args(["-filter_complex", &graph, "-map", "[mix]", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]);
-    if t.duration_s > 0.0 {
-        cmd.args(["-t", &format!("{:.3}", t.duration_s)]);
+    let opt = match how {
+        GraphArg::Inline => "-filter_complex",
+        GraphArg::File => "-/filter_complex",
+        GraphArg::LegacyFile => "-filter_complex_script",
+    };
+    cmd.args([opt, graph, "-map", "[mix]", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]);
+    if duration_s > 0.0 {
+        cmd.args(["-t", &format!("{duration_s:.3}")]);
     }
     cmd.arg(out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
+    // Drain stderr while FFmpeg runs so a chatty error can never block it.
+    let mut stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(e) = stderr.as_mut() {
+            use std::io::Read;
+            let _ = e.read_to_string(&mut s);
+        }
+        s
+    });
     loop {
         if let Some(status) = child.try_wait()? {
+            let err = reader.join().unwrap_or_default();
             if status.success() {
                 return Ok(());
-            }
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                use std::io::Read;
-                let _ = e.read_to_string(&mut err);
             }
             return Err(CoreError::Media(format!("mixing the timeline audio failed: {}", err.trim())));
         }
@@ -185,5 +223,35 @@ mod tests {
         let tracks = audio_tracks(&timeline());
         assert_eq!(tracks.iter().map(|t| t.track).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert_eq!(tracks[0].files, vec!["zoom.wav".to_string()]);
+    }
+
+    /// Real FFmpeg, when installed: a long timeline goes through a graph file.
+    #[test]
+    fn mixes_long_timelines_with_ffmpeg() {
+        let Ok(ff) = Ffmpeg::locate(None) else { return };
+        let dir = std::env::temp_dir().join(format!("clipflow-mix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("tone.wav");
+        let ok = std::process::Command::new(&ff.ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=20"])
+            .arg(&src)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return;
+        }
+        // 120 short clips: the graph is far longer than the inline limit.
+        let clips = (0..120)
+            .map(|i| clip(TrackKind::Audio, 1 + i % 2, src.to_str().unwrap(), i as f64 * 0.1, i as f64 * 0.1 + 0.1, (i % 50) as f64 * 0.1))
+            .collect();
+        let t = ImportedTimeline { name: "long".into(), format: "Live timeline".into(), rate: FrameRate::new(25, 1), duration_s: 13.0, clips, warnings: vec![] };
+        assert!(mix_graph(&t, None).unwrap().1.len() > INLINE_LIMIT);
+        let out = dir.join("mix.wav");
+        mix_audio(&ff, &t, None, &out, &AtomicBool::new(false)).unwrap();
+        let info = ff.probe(&out).unwrap();
+        assert!((info.duration_s - 13.0).abs() < 0.1, "{}", info.duration_s);
+        assert!(!out.with_extension("graph.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

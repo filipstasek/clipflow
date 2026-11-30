@@ -34,6 +34,7 @@ pub mod sync;
 pub mod tasks;
 pub mod timecode;
 pub mod timeline_audio;
+pub mod tools;
 pub mod transcription;
 pub mod util;
 

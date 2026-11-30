@@ -161,7 +161,7 @@
       <div class="card-head"><h2>Background work</h2></div>
       <div class="col">
         <div class="kv"><span>Active tasks</span><b class="num">{app.activeTasks.length} <span class="muted">/ {p.max_concurrent_tasks} at once</span></b></div>
-        <div class="kv"><span>FFmpeg</span>{#if sys.ffmpeg}<span class="badge ok">{sys.ffmpeg.split(" ").slice(0, 3).join(" ")}</span>{:else}<span class="badge err">Not found</span>{/if}</div>
+        <div class="kv"><span>FFmpeg</span>{#if sys.ffmpeg}<span class="badge ok">{sys.ffmpeg.split(" ").slice(0, 3).join(" ")}</span>{:else}<span class="badge" title="ClipFlow downloads it once, the first time a task needs it">Downloads on first use</span>{/if}</div>
         <div class="kv"><span>Transcription engine</span>{#if sys.whisper_available}<span class="badge ok">whisper.cpp</span>{:else}<span class="badge warn">Not in this build</span>{/if}</div>
         <div class="kv"><span>Model unload after idle</span><b class="num">{p.model_idle_unload_s} s</b></div>
         <div class="kv"><span>Chunk / overlap</span><b class="num">{p.transcription_chunk_s} s / {p.transcription_overlap_s} s</b></div>

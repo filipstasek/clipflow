@@ -165,7 +165,22 @@ struct AudioRef {
 
 /// Decode once, cache the activity envelope; later calls are instant.
 /// Progress is reported into `[base, base + span]` of the task.
+/// FFmpeg for a task, downloading it once (with progress) when missing.
+fn ensure_ffmpeg(s: &AppState, ctx: &TaskContext) -> CoreResult<clipflow_core::media::Ffmpeg> {
+    s.ffmpeg_with_progress(
+        |done, total| {
+            let mb = |b: u64| b as f64 / 1_048_576.0;
+            ctx.progress(
+                if total > 0 { (done as f64 / total as f64) as f32 } else { 0.0 },
+                &format!("Downloading FFmpeg, one time only · {:.0} of {:.0} MB", mb(done), mb(total)),
+            )
+        },
+        ctx.cancel_flag(),
+    )
+}
+
 fn ensure_envelope(s: &AppState, ctx: &TaskContext, audio: &AudioRef, base: f32, span: f32) -> CoreResult<(String, Arc<ActivityEnvelope>, MediaInfo)> {
+    ensure_ffmpeg(s, ctx)?;
     let info = s.probe(&audio.path)?;
     if info.audio.is_empty() {
         return Err(CoreError::Media(format!("{} has no audio stream", audio.path.display())));
@@ -555,7 +570,8 @@ fn live_call(ed: Editor, action: &str, params: serde_json::Value, timeout: Durat
 
 /// The editor's current timeline: raw answer and parsed clips.
 fn live_info(ed: Editor) -> CoreResult<(serde_json::Value, editor_import::ImportedTimeline)> {
-    let v = live::call(ed, "timeline_info", json!({}), Duration::from_secs(30), &std::sync::atomic::AtomicBool::new(false))?;
+    // Generous: Resolve answers slowly while it is in the background.
+    let v = live::call(ed, "timeline_info", json!({}), Duration::from_secs(300), &std::sync::atomic::AtomicBool::new(false))?;
     let mut t = editor_import::from_live(&v)?;
     t.format = format!("{} (live)", ed.label());
     Ok((v, t))
@@ -580,9 +596,9 @@ fn start_live_audio(state: State<'_, Shared>, tracks: Option<Vec<usize>>) -> Cmd
     Ok(state.queue.submit(TaskSpec::new(TaskKind::AudioAnalysis, format!("Analyze {} timeline", ed.label()), move |ctx| {
         ctx.progress(0.02, "Reading the timeline");
         let (v, t) = live_info(ed)?;
+        let ff = ensure_ffmpeg(&s, ctx)?;
         ctx.progress(0.05, "Mixing the timeline audio");
         let out = live::work_file(ed, "wav")?;
-        let ff = s.ffmpeg().map_err(CoreError::Media)?;
         let path = match timeline_audio::mix_audio(&ff, &t, tracks.as_deref(), &out, ctx.cancel_flag()) {
             Ok(()) => out,
             Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
@@ -792,7 +808,7 @@ fn start_proxy(state: State<'_, Shared>, path: PathBuf, height: Option<u32>) -> 
     let height = height.unwrap_or(p.proxy_height);
     let title = format!("Proxy {height}p · {}", file_name(&path));
     Ok(state.queue.submit(TaskSpec::new(TaskKind::ProxyGeneration, title, move |ctx| {
-        let ff = s.ffmpeg().map_err(CoreError::Media)?;
+        let ff = ensure_ffmpeg(&s, ctx)?;
         let info = s.probe(&path)?;
         let cache = s.cache();
         let out = cache.path_in("proxies", &format!("{}-{height}p", BoundedCache::media_key(&path)), "mp4")?;

@@ -97,5 +97,21 @@ write(B.LIVE .. "/app.json", json.encode({ time = os.time() }))
 check("app present", B.app_gone() == false, "app just seen")
 check("app gone", B.app_gone(os.time() + 3600) == true, "app gone after an hour")
 
+-- Windows: rename() refuses to replace an existing file; heartbeats and
+-- responses must still be written.
+local real_rename = os.rename
+os.rename = function(from, to)
+  local f = io.open(to, "rb")
+  if f then f:close() return nil, "File exists" end
+  return real_rename(from, to)
+end
+write(B.LIVE .. "/heartbeat.json", "{}")
+write(B.LIVE .. "/request.json", json.encode({ id = 21, action = "ping" }))
+B.poll()
+os.rename = real_rename
+check("windows heartbeat", (json.decode(read(B.LIVE .. "/heartbeat.json") or "{}").time or 0) > 0, read(B.LIVE .. "/heartbeat.json"))
+check("windows response", read(B.LIVE .. "/response-21.json") ~= nil, "no response written")
+check("windows no tmp left", read(B.LIVE .. "/heartbeat.json.tmp") == nil, "temp file left behind")
+
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -90,7 +90,7 @@ cargo test -p clipflow-core
 
 ### FFmpeg
 
-ClipFlow looks for FFmpeg in this order: path set in Settings → `CLIPFLOW_FFMPEG` → next to the executable (bundled sidecar) → `PATH`. To bundle it, place `ffmpeg`/`ffprobe` binaries (LGPL build) in `src-tauri/binaries/` named with the target triple and list them under `bundle.externalBin` in `tauri.conf.json`.
+ClipFlow looks for FFmpeg in this order: path set in Settings → `CLIPFLOW_FFMPEG` → next to the executable → its own downloaded copy → `PATH`. When none is found, the first task that needs FFmpeg downloads a static build for the platform once (SHA-256 verified) from this repository's `ffmpeg-tools` release; **Actions → FFmpeg builds** refreshes those builds (Windows: gyan.dev, macOS/Linux: ffmpeg.martin-riedl.de).
 
 ## Installing and updating
 

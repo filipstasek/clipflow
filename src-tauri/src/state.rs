@@ -29,6 +29,8 @@ pub struct AppState {
     pub envelopes: RwLock<HashMap<String, Arc<ActivityEnvelope>>>,
     /// ffprobe results keyed by file identity (path + size + mtime).
     probes: RwLock<HashMap<String, MediaInfo>>,
+    /// One FFmpeg download at a time.
+    ffmpeg_fetch: parking_lot::Mutex<()>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -48,7 +50,8 @@ impl AppState {
             let p = params.clone();
             queue.set_pressure_probe(move || m.pressure(&p));
         }
-        let ffmpeg = Ffmpeg::locate(settings.ffmpeg_path.as_deref()).ok().map(|f| f.with_priority(settings.effective_priority()));
+        let downloaded = clipflow_core::tools::ffmpeg_dir(&dirs.data);
+        let ffmpeg = Ffmpeg::locate_with(settings.ffmpeg_path.as_deref(), Some(&downloaded)).ok().map(|f| f.with_priority(settings.effective_priority()));
         Arc::new(Self {
             dirs,
             settings: RwLock::new(settings),
@@ -60,6 +63,7 @@ impl AppState {
             ffmpeg: RwLock::new(ffmpeg),
             envelopes: RwLock::new(HashMap::new()),
             probes: RwLock::new(HashMap::new()),
+            ffmpeg_fetch: parking_lot::Mutex::new(()),
         })
     }
 
@@ -82,7 +86,7 @@ impl AppState {
                 f.priority = s.effective_priority();
             }
         } else {
-            *ff = Ffmpeg::locate(s.ffmpeg_path.as_deref()).ok().map(|f| f.with_priority(s.effective_priority()));
+            *ff = Ffmpeg::locate_with(s.ffmpeg_path.as_deref(), Some(&self.ffmpeg_dir())).ok().map(|f| f.with_priority(s.effective_priority()));
         }
     }
 
@@ -110,8 +114,36 @@ impl AppState {
         BoundedCache::new(self.dirs.cache(&self.settings.read()), self.params.read().cache_budget_bytes)
     }
 
+    pub fn ffmpeg_dir(&self) -> PathBuf {
+        clipflow_core::tools::ffmpeg_dir(&self.dirs.data)
+    }
+
+    /// FFmpeg, downloading it first when this computer has none. Only call
+    /// off the UI thread (tasks, blocking commands).
     pub fn ffmpeg(&self) -> Result<Ffmpeg, String> {
-        self.ffmpeg.read().clone().ok_or_else(|| clipflow_core::CoreError::FfmpegNotFound.to_string())
+        self.ffmpeg_with_progress(|_, _| {}, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| e.to_string())
+    }
+
+    pub fn ffmpeg_with_progress(
+        &self,
+        mut progress: impl FnMut(u64, u64),
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> clipflow_core::Result<Ffmpeg> {
+        if let Some(f) = self.ffmpeg.read().clone() {
+            return Ok(f);
+        }
+        let _one = self.ffmpeg_fetch.lock();
+        if let Some(f) = self.ffmpeg.read().clone() {
+            return Ok(f);
+        }
+        let dir = self.ffmpeg_dir();
+        clipflow_core::tools::download_ffmpeg(&dir, cancel, &mut progress)?;
+        let s = self.settings.read().clone();
+        let f = Ffmpeg::locate_with(s.ffmpeg_path.as_deref(), Some(&dir))
+            .map_err(|_| clipflow_core::CoreError::FfmpegNotFound)?
+            .with_priority(s.effective_priority());
+        *self.ffmpeg.write() = Some(f.clone());
+        Ok(f)
     }
 
     pub fn benchmarks_dir(&self) -> PathBuf {

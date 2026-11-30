@@ -25,9 +25,16 @@
 
     function file(name) { return path.join(dir, name); }
 
+    // Temporary file + rename; if Windows refuses the rename (ClipFlow has
+    // the file open for a moment), write in place rather than fail.
     function writeAtomic(name, body) {
-      fs.writeFileSync(file(name) + ".tmp", body);
-      fs.renameSync(file(name) + ".tmp", file(name));
+      try {
+        fs.writeFileSync(file(name) + ".tmp", body);
+        fs.renameSync(file(name) + ".tmp", file(name));
+      } catch (e) {
+        try { fs.unlinkSync(file(name) + ".tmp"); } catch (e2) { /* not there */ }
+        fs.writeFileSync(file(name), body);
+      }
     }
 
     function readJson(name) {

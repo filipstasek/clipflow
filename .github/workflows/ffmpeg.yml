@@ -1,0 +1,81 @@
+name: FFmpeg builds
+
+# Actions → "FFmpeg builds" → Run workflow. Copies static FFmpeg + FFprobe
+# builds for each platform into this repository's "ffmpeg-tools" release,
+# with ffmpeg.json listing their SHA-256. ClipFlow downloads from there the
+# first time a task needs FFmpeg (installers stay small, updates too).
+#
+# Sources: Windows — gyan.dev "release essentials"; macOS and Linux —
+# ffmpeg.martin-riedl.de release builds. Run again to move to newer builds.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download and repack
+        run: |
+          set -euo pipefail
+          mkdir -p out work && cd work
+          page=$(curl -fsSL https://ffmpeg.martin-riedl.de/)
+          # Newest release build (…/<id>_<x.y>/) per platform.
+          latest() { echo "$page" | grep -oE "/download/$1/[0-9]+_[0-9]+\.[0-9.]+/ffmpeg\.zip" | head -1 | sed 's|/ffmpeg\.zip$||'; }
+          pack() { # key, folder with ffmpeg + ffprobe
+            (cd "$2" && zip -9 -q "../../out/ffmpeg-$1.zip" ffmpeg* ffprobe*)
+          }
+          for pair in macos/arm64:macos-aarch64 macos/amd64:macos-x86_64 linux/amd64:linux-x86_64; do
+            src=${pair%%:*}; key=${pair##*:}
+            base=$(latest "$src")
+            test -n "$base" || { echo "no release build for $src"; exit 1; }
+            mkdir -p "$key"
+            for tool in ffmpeg ffprobe; do
+              curl -fsSL -o "$key/$tool.zip" "https://ffmpeg.martin-riedl.de$base/$tool.zip"
+              want=$(curl -fsSL "https://ffmpeg.martin-riedl.de$base/$tool.zip.sha256" | cut -d' ' -f1)
+              echo "$want  $key/$tool.zip" | sha256sum -c -
+              unzip -q -o "$key/$tool.zip" -d "$key/bin"
+            done
+            chmod +x "$key/bin/ffmpeg" "$key/bin/ffprobe"
+            pack "$key" "$key/bin"
+            echo "$key ${base##*_}"
+          done
+          curl -fsSL -o win.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
+          want=$(curl -fsSL https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256 | cut -d' ' -f1)
+          echo "$want  win.zip" | sha256sum -c -
+          unzip -q win.zip -d win
+          mkdir -p windows-x86_64/bin
+          cp win/*/bin/ffmpeg.exe win/*/bin/ffprobe.exe windows-x86_64/bin/
+          pack windows-x86_64 windows-x86_64/bin
+          echo "windows $(curl -fsSL https://www.gyan.dev/ffmpeg/builds/release-version)"
+      - name: Write ffmpeg.json
+        run: |
+          cd out
+          node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const files = {};
+            for (const f of fs.readdirSync(".").filter((f) => f.endsWith(".zip"))) {
+              const body = fs.readFileSync(f);
+              files[f.replace(/^ffmpeg-|\.zip$/g, "")] = {
+                url: `https://github.com/${process.env.GH_REPO}/releases/download/ffmpeg-tools/${f}`,
+                sha256: crypto.createHash("sha256").update(body).digest("hex"),
+                size: body.length,
+              };
+            }
+            fs.writeFileSync("ffmpeg.json", JSON.stringify({ version: new Date().toISOString().slice(0, 10), files }, null, 2) + "\n");
+          '
+          cat ffmpeg.json
+      - name: Upload to the ffmpeg-tools release
+        run: |
+          gh release view ffmpeg-tools >/dev/null 2>&1 || \
+            gh release create ffmpeg-tools --prerelease --title "FFmpeg for ClipFlow" \
+              --notes "FFmpeg + FFprobe builds that ClipFlow downloads on first use. Not an installer — download ClipFlow from the newest release."
+          # Zips first, manifest last: apps never see a manifest without its files.
+          gh release upload ffmpeg-tools out/*.zip --clobber
+          gh release upload ffmpeg-tools out/ffmpeg.json --clobber

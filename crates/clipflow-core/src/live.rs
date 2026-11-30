@@ -17,8 +17,9 @@ use crate::editor_import::bridge_dir;
 use crate::util::unix_now;
 use crate::{CoreError, Result};
 
-/// Heartbeats older than this mean the script window was closed.
-const STALE_S: u64 = 5;
+/// Heartbeats older than this mean the editor side stopped. Generous: an
+/// editor in the background (Alt+Tab) runs its timers slower.
+const STALE_S: u64 = 12;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -73,13 +74,23 @@ fn default_editor() -> Editor {
 }
 
 /// While an action runs, allow this long without a heartbeat.
-const BUSY_STALE_S: u64 = 60;
+const BUSY_STALE_S: u64 = 120;
 
 fn read_heartbeat(editor: Editor) -> Option<Heartbeat> {
-    let raw = std::fs::read(editor.dir().join("heartbeat.json")).ok()?;
-    let mut hb: Heartbeat = serde_json::from_slice(&raw).ok()?;
-    hb.editor = editor;
-    Some(hb)
+    let path = editor.dir().join("heartbeat.json");
+    // The editor rewrites the file several times a second; on Windows it can
+    // be missing or half-written for an instant, so try a few times.
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let Ok(raw) = std::fs::read(&path) else { continue };
+        if let Ok(mut hb) = serde_json::from_slice::<Heartbeat>(&raw) {
+            hb.editor = editor;
+            return Some(hb);
+        }
+    }
+    None
 }
 
 fn heartbeat_age(editor: Editor) -> Option<u64> {
@@ -100,8 +111,17 @@ pub fn connected() -> Option<Heartbeat> {
 fn write_atomic(path: &std::path::Path, body: &[u8]) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, body)?;
-    std::fs::rename(tmp, path)?;
-    Ok(())
+    // Windows refuses to replace a file the editor has open; retry briefly.
+    let mut last = None;
+    for _ in 0..5 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(last.map(Into::into).unwrap_or_else(|| CoreError::Invalid("could not write the bridge file".into())))
 }
 
 /// Tell the script the ClipFlow app is alive (it quits after ~15 min without this).
@@ -152,7 +172,7 @@ pub fn disconnect(editor: Editor) -> Result<()> {
 pub fn call(editor: Editor, action: &str, params: Value, timeout: Duration, cancel: &AtomicBool) -> Result<Value> {
     let name = editor.label();
     if status(editor).is_none() {
-        return Err(CoreError::Unsupported(format!("{name} is not connected — {}", editor.how_to_connect())));
+        return Err(CoreError::Editor(format!("{name} is not connected — {}", editor.how_to_connect())));
     }
     let dir = editor.dir();
     std::fs::create_dir_all(&dir)?;
@@ -161,7 +181,7 @@ pub fn call(editor: Editor, action: &str, params: Value, timeout: Duration, canc
     // One request at a time: wait until the script picked up the previous one.
     while request.exists() {
         if Instant::now() > deadline || cancel.load(Ordering::Relaxed) {
-            return Err(CoreError::Invalid(format!("{name} is busy with another request")));
+            return Err(CoreError::Editor(format!("{name} is busy with another request")));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -172,13 +192,13 @@ pub fn call(editor: Editor, action: &str, params: Value, timeout: Duration, canc
     let response = dir.join(format!("response-{id}.json"));
     write_atomic(&request, &serde_json::to_vec(&json!({ "id": id, "action": action, "params": params }))?)?;
     loop {
-        if let Ok(raw) = std::fs::read(&response) {
+        // A response that does not parse yet is still being written: read it again next round.
+        if let Some(v) = std::fs::read(&response).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()) {
             let _ = std::fs::remove_file(&response);
-            let v: Value = serde_json::from_slice(&raw)?;
             return if v["ok"].as_bool() == Some(true) {
                 Ok(v["result"].clone())
             } else {
-                Err(CoreError::Invalid(format!("{name}: {}", v["error"].as_str().unwrap_or("unknown error"))))
+                Err(CoreError::Editor(format!("{name}: {}", v["error"].as_str().unwrap_or("unknown error"))))
             };
         }
         if cancel.load(Ordering::Relaxed) {
@@ -187,7 +207,7 @@ pub fn call(editor: Editor, action: &str, params: Value, timeout: Duration, canc
         }
         if Instant::now() > deadline {
             let _ = std::fs::remove_file(&request);
-            return Err(CoreError::Invalid(format!("{name} did not answer '{action}' in time")));
+            return Err(CoreError::Editor(format!("{name} did not answer in time ({action}). Keep {name} open; a very long timeline can take a while.")));
         }
         // While the script still has to pick the request up, a stale heartbeat
         // means it is gone. Once picked up, a long action may block its loop;
@@ -196,7 +216,7 @@ pub fn call(editor: Editor, action: &str, params: Value, timeout: Duration, canc
         let limit = if request.exists() { STALE_S } else { BUSY_STALE_S };
         if silence > limit {
             let _ = std::fs::remove_file(&request);
-            return Err(CoreError::Invalid(format!("{name} disconnected")));
+            return Err(CoreError::Editor(format!("{name} disconnected")));
         }
         std::thread::sleep(Duration::from_millis(100));
     }

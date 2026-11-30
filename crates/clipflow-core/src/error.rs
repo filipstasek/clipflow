@@ -6,7 +6,7 @@ pub enum CoreError {
     Io(#[from] std::io::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("FFmpeg not found. Install it or place it next to the ClipFlow executable.")]
+    #[error("FFmpeg is missing and could not be downloaded. Check the internet connection, or install FFmpeg and set its path in Settings.")]
     FfmpegNotFound,
     #[error("Media error: {0}")]
     Media(String),
@@ -22,6 +22,9 @@ pub enum CoreError {
     Export(String),
     #[error("Invalid input: {0}")]
     Invalid(String),
+    /// Live link to Resolve / Premiere; the message is shown as is.
+    #[error("{0}")]
+    Editor(String),
     #[error("Cancelled")]
     Cancelled,
     #[error("Not available in this build: {0}")]

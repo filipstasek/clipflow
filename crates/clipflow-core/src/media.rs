@@ -44,6 +44,12 @@ impl Ffmpeg {
     /// Find FFmpeg: explicit path → `CLIPFLOW_FFMPEG` → next to the executable
     /// (bundled sidecar) → `PATH`.
     pub fn locate(explicit: Option<&Path>) -> Result<Self> {
+        Self::locate_with(explicit, None)
+    }
+
+    /// Like [`Ffmpeg::locate`], also trying ClipFlow's own downloaded copy
+    /// (before `PATH`).
+    pub fn locate_with(explicit: Option<&Path>, downloaded: Option<&Path>) -> Result<Self> {
         let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
         let probe_exe = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
         let mut candidates: Vec<PathBuf> = Vec::new();
@@ -56,6 +62,9 @@ impl Ffmpeg {
         if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
             candidates.push(dir.join(exe));
             candidates.push(dir.join("binaries").join(exe));
+        }
+        if let Some(d) = downloaded {
+            candidates.push(d.join(exe));
         }
         candidates.push(PathBuf::from(exe));
 

@@ -176,16 +176,36 @@ local function read_file(p)
   return s
 end
 
+--- Write via a temporary file so ClipFlow never reads half a file. On
+--- Windows rename() cannot replace an existing file, and the target may be
+--- open in ClipFlow for a moment, so fall back step by step instead of
+--- failing (a failed heartbeat write would look like a disconnect).
 local function write_atomic(p, s)
   local tmp = p .. ".tmp"
-  local f = assert(io.open(tmp, "wb"))
+  local f = io.open(tmp, "wb")
+  if f then
+    f:write(s)
+    f:close()
+    if os.rename(tmp, p) then return end
+    os.remove(p)
+    if os.rename(tmp, p) then return end
+    os.remove(tmp)
+  end
+  f = assert(io.open(p, "wb"))
   f:write(s)
   f:close()
-  os.remove(p)
-  assert(os.rename(tmp, p))
 end
 
+--- Create the bridge folder. Checks first: on Windows os.execute flashes a
+--- console window.
 local function ensure_dir()
+  local probe = LIVE .. SEP .. ".probe"
+  local f = io.open(probe, "wb")
+  if f then
+    f:close()
+    os.remove(probe)
+    return
+  end
   if SEP == "\\" then
     os.execute('mkdir "' .. LIVE .. '" 2>nul')
   else
@@ -247,6 +267,7 @@ function actions.timeline_info()
   for _, kind in ipairs({ "video", "audio" }) do
     for t = 1, tl:GetTrackCount(kind) do
       for _, item in ipairs(tl:GetItemListInTrack(kind, t) or {}) do
+        keep_alive()
         local mpi = item:GetMediaPoolItem()
         local file = mpi and mpi:GetClipProperty("File Path") or ""
         if file ~= "" then
@@ -581,16 +602,33 @@ end
 
 local last_status = "Waiting for ClipFlow…"
 
-local function heartbeat()
+-- Project/timeline names for the heartbeat. Asking Resolve is slow while
+-- Resolve is in the background (Windows throttles it), so ask at most every
+-- few seconds and never from inside an action; the heartbeat itself only
+-- writes a file and keeps ClipFlow connected however slow Resolve is.
+local names = { project = json.null, timeline = json.null }
+local names_at = -100
+local in_action = false
+
+local function refresh_names()
+  local now = os.time()
+  if in_action or now - names_at < 3 then return end
+  names_at = now
   local ok, info = pcall(function()
     local tl = project():GetCurrentTimeline()
     return { project = project():GetName(), timeline = tl and tl:GetName() or json.null }
   end)
-  local hb = ok and info or {}
-  hb.time = os.time()
-  hb.version = VERSION
-  hb.busy = pending_render ~= nil
-  write_atomic(path("heartbeat.json"), json.encode(hb))
+  if ok and info then names = info else names = { project = json.null, timeline = json.null } end
+end
+
+local function heartbeat()
+  write_atomic(path("heartbeat.json"), json.encode({
+    time = os.time(),
+    version = VERSION,
+    busy = in_action or pending_render ~= nil,
+    project = names.project,
+    timeline = names.timeline,
+  }))
 end
 
 -- Refresh the heartbeat at most once a second from inside long actions.
@@ -615,6 +653,7 @@ end
 
 --- One poll step; returns a short status line for the window.
 local function poll()
+  pcall(refresh_names)
   pcall(heartbeat)
   local rid, rres, rerr = check_render()
   if rid then
@@ -633,7 +672,11 @@ local function poll()
   end
   local params = req.params or {}
   params._id = req.id
+  in_action = true
+  pcall(heartbeat)
   local ok2, result = pcall(fn, params)
+  in_action = false
+  names_at = -100 -- the action may have opened another timeline
   if not ok2 then
     respond(req.id, nil, clean_error(result))
     last_status = "Error: " .. clean_error(result)

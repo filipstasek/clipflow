@@ -30,7 +30,7 @@
   function render() {
     var now = Date.now() / 1000;
     var hb = read("heartbeat.json"), appj = read("app.json");
-    var live = hb && now - hb.time <= 5;
+    var live = hb && now - hb.time <= 12;
     var app = appj && now - appj.time <= 15;
     if (live) sawLive = true;
     // Never saw the hidden bridge: Premiere did not start it, so run one here.
@@ -47,7 +47,7 @@
   }
   document.getElementById("toggle").onclick = function () {
     var hb = read("heartbeat.json");
-    flag(hb && Date.now() / 1000 - hb.time <= 5 ? "stop.flag" : "start.flag");
+    flag(hb && Date.now() / 1000 - hb.time <= 12 ? "stop.flag" : "start.flag");
     setTimeout(render, 800);
   };
   render();
